@@ -3,6 +3,9 @@ import { UnitProvider } from "@/contexts/UnitContext";
 import { SelectionsProvider } from "@/contexts/SelectionsContext";
 import { WikiProvider } from "@/contexts/WikiContext";
 
+import { CalculatorDataProvider } from "@/contexts/CalculatorDataContext";
+import { LPPlanProvider } from "@/contexts/LPPlanContext";
+
 import "./app.scss";
 
 function App(props) {
@@ -11,7 +14,9 @@ function App(props) {
       <UnitProvider>
         <WikiProvider>
           <SelectionsProvider>
-            {props.children}
+            <CalculatorDataProvider>
+              <LPPlanProvider>{props.children}</LPPlanProvider>
+            </CalculatorDataProvider>
           </SelectionsProvider>
         </WikiProvider>
       </UnitProvider>
