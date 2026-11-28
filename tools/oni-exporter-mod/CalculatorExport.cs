@@ -1,0 +1,264 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+internal sealed partial class WikiExport
+{
+    private sealed class CalculatorData
+    {
+        public object[] buildings;
+        public object[] complexRecipes;
+        public object[] plants;
+        public object[] critters;
+        public object[] geysers;
+        public object duplicant;
+    }
+
+    private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
+        items.Select(item => Item(group + "/" + id(item), () => export(item))).Where(item => item != null).ToArray();
+
+    private CalculatorData Calculator()
+    {
+        var plants = Assets.GetPrefabsWithComponent<Harvestable>()
+            .Concat(Assets.GetPrefabsWithComponent<WiltCondition>())
+            .Concat(Assets.GetPrefabsWithComponent<Crop>()).Distinct();
+        var critters = Assets.GetPrefabsWithComponent<CreatureBrain>()
+            .Concat(Assets.GetPrefabsWithTag(GameTags.Egg)).Distinct();
+        return new CalculatorData
+        {
+            buildings = Records("building", Assets.BuildingDefs.Where(def => !def.Deprecated && !def.DebugOnly),
+                def => def.PrefabID, Building),
+            complexRecipes = Records("recipe", ComplexRecipeManager.Get().recipes, recipe => recipe.id, Complex),
+            plants = Records("plant", plants, prefab => prefab.name, Plant),
+            critters = Records("critter", critters, prefab => prefab.name, Critter),
+            geysers = Records("geyser", Assets.GetPrefabsWithComponent<GeyserConfigurator>(), prefab => prefab.name, Geyser),
+            duplicant = Item("duplicant", Duplicant)
+        };
+    }
+
+    private object Building(BuildingDef def)
+    {
+        var prefab = def.BuildingComplete;
+        var converter = prefab.GetComponent<ElementConverter>();
+        var generator = prefab.GetComponent<EnergyGenerator>();
+        var consumer = prefab.GetComponent<ElementConsumer>();
+        return new
+        {
+            id = def.PrefabID, name = prefab.GetProperName(), dlc = Dlc(def), icon = Icon(Def.GetUISprite(def.PrefabID)),
+            powerConsumption = def.EnergyConsumptionWhenActive, powerGeneration = def.GeneratorWattageRating,
+            def.GeneratorBaseCapacity, exhaustHeat = def.ExhaustKilowattsWhenActive,
+            selfHeat = def.SelfHeatKilowattsWhenActive, overheatTemp = def.OverheatTemperature,
+            def.RequiresPowerInput, def.RequiresPowerOutput, def.InputConduitType, def.OutputConduitType,
+            elementConverter = converter == null ? null : new
+            {
+                converter.inputIsCategory,
+                consumedElements = converter.consumedElements?.Select(element => new
+                {
+                    tag = element.Tag.Name, element.MassConsumptionRate, element.IsActive,
+                    item = Material(element.Tag)
+                }).ToArray(),
+                outputElements = converter.outputElements?.Select(element => new
+                {
+                    element.elementHash, element.massGenerationRate, element.IsActive, element.minOutputTemperature,
+                    element.useEntityTemperature, element.storeOutput, element.diseaseWeight,
+                    element.addedDiseaseIdx, element.addedDiseaseCount,
+                    outputOffset = new { element.outputElementOffset.x, element.outputElementOffset.y },
+                    item = Material(element.elementHash.CreateTag())
+                }).ToArray()
+            },
+            energyGenerator = generator == null ? null : new
+            {
+                meterTag = generator.formula.meterTag.Name,
+                inputs = generator.formula.inputs?.Select(item => new
+                {
+                    tag = item.tag.Name, item.consumptionRate, item.maxStoredMass, material = Material(item.tag)
+                }).ToArray(),
+                outputs = generator.formula.outputs?.Select(item => new
+                {
+                    item.element, item.creationRate, item.store, item.minTemperature,
+                    offset = new { item.emitOffset.x, item.emitOffset.y }, material = Material(item.element.CreateTag())
+                }).ToArray()
+            },
+            elementConsumer = consumer == null ? null : new
+            {
+                consumer.elementToConsume, consumer.consumptionRate, consumer.consumptionRadius,
+                consumer.minimumMass, consumer.capacityKG, consumer.configuration, consumer.storeOnConsume,
+                item = Material(consumer.elementToConsume.CreateTag())
+            }
+        };
+    }
+
+    private object Complex(ComplexRecipe recipe) => new
+    {
+        recipe.id, recipe.recipeCategoryID, recipe.description, recipe.time, recipe.consumedHEP, recipe.producedHEP,
+        recipe.requiredTech, recipe.nameDisplay, dlc = Dlc(recipe),
+        fabricators = recipe.fabricators?.Select(tag => tag.Name).ToArray(),
+        fabricatorItems = recipe.fabricators?.Select(tag => Material(tag, recipe.time,
+            GameUtil.GetFormattedTime(recipe.time))).ToArray(),
+        ingredients = recipe.ingredients?.Select(RecipeElement).ToArray(),
+        results = recipe.results?.Select(RecipeElement).ToArray()
+    };
+
+    private object RecipeElement(ComplexRecipe.RecipeElement element) => new
+    {
+        material = element.material.Name, element.amount, element.temperatureOperation,
+        element.storeElement, element.inheritElement, element.facadeID, element.doNotConsume,
+        possibleMaterials = element.possibleMaterials?.Select(tag => tag.Name).ToArray(),
+        element.possibleMaterialAmounts, item = Material(element.material, element.amount),
+        alternatives = element.possibleMaterials?.Select(tag => Material(tag)).ToArray()
+    };
+
+    private object Plant(GameObject prefab)
+    {
+        var id = prefab.GetComponent<KPrefabID>();
+        if (HiddenPrefab(id)) return null;
+        var crop = prefab.GetComponent<Crop>();
+        var growing = prefab.GetComponent<Growing>();
+        var seed = prefab.GetComponent<SeedProducer>();
+        var irrigation = prefab.GetDef<IrrigationMonitor.Def>();
+        var fertilization = prefab.GetDef<FertilizationMonitor.Def>();
+        return new
+        {
+            id = id.PrefabTag.Name, name = prefab.GetProperName(), dlc = Dlc(id), icon = Icon(Def.GetUISprite(prefab)),
+            crop = crop == null ? null : new
+            {
+                crop.cropVal.cropDuration, crop.cropVal.renewable,
+                products = crop.cropVal.products?.Select(product => new
+                {
+                    product.cropId, product.quantity, item = Material(product.cropId.ToTag(), product.quantity)
+                }).ToArray()
+            },
+            growing = growing == null ? null : new { growing.GROWTH_RATE, growing.WILD_GROWTH_RATE },
+            seedProducer = seed == null ? null : new
+            {
+                seed.seedInfo.seedId, seed.seedInfo.productionType, seed.seedInfo.newSeedsProduced,
+                item = string.IsNullOrEmpty(seed.seedInfo.seedId) ? null : Material(seed.seedInfo.seedId.ToTag())
+            },
+            irrigation = irrigation == null ? null : new
+            {
+                wrongIrrigationTestTag = irrigation.wrongIrrigationTestTag.Name,
+                consumedElements = PlantInputs(irrigation.consumedElements)
+            },
+            fertilization = fertilization == null ? null : PlantInputs(fertilization.consumedElements)
+        };
+    }
+
+    private object PlantInputs(PlantElementAbsorber.ConsumeInfo[] elements) => elements?.Select(element => new
+    {
+        tag = element.tag.Name, element.massConsumptionRate, item = Material(element.tag)
+    }).ToArray();
+
+    private object Critter(GameObject prefab)
+    {
+        var id = prefab.GetComponent<KPrefabID>();
+        if (HiddenPrefab(id) || id.HasTag(GameTags.Robot)) return null;
+        var calories = prefab.GetDef<CreatureCalorieMonitor.Def>();
+        var diet = DietManager.Instance?.GetPrefabDiet(prefab) ?? calories?.diet;
+        var producer = prefab.GetComponent<CaloriesConsumedElementProducer>();
+        var butcher = prefab.GetComponent<Butcherable>();
+        var fertility = prefab.GetDef<FertilityMonitor.Def>();
+        var incubation = prefab.GetDef<IncubationMonitor.Def>();
+        var dropper = prefab.GetDef<ElementDropperMonitor.Def>();
+        var molt = prefab.GetDef<MoltDropperMonitor.Def>();
+        var scale = prefab.GetDef<ScaleGrowthMonitor.Def>();
+        var milk = prefab.GetDef<MilkProductionMonitor.Def>();
+        return new
+        {
+            id = id.PrefabTag.Name, name = prefab.GetProperName(), dlc = Dlc(id), icon = Icon(Def.GetUISprite(prefab)),
+            diet = diet?.infos?.Select(food => new
+            {
+                consumedTags = food.consumedTags?.Select(tag => tag.Name).ToArray(),
+                food.caloriesPerKg, food.producedConversionRate, producedElement = food.producedElement.Name,
+                food.diseaseIdx, food.diseasePerKgProduced, food.emmitDiseaseOnCell, food.produceSolidTile, food.foodType,
+                inputs = food.consumedTags?.Select(tag => Material(tag)).ToArray(), output = Material(food.producedElement)
+            }).ToArray(),
+            creatureCalorieMonitor = calories == null ? null : new
+            {
+                calories.hungryRatio, calories.minConsumedCaloriesBeforePooping, calories.maxPoopSizeKG,
+                calories.minimumTimeBeforePooping, calories.deathTimer
+            },
+            caloriesConsumedElementProducer = producer == null ? null : new
+            {
+                producer.producedElement, producer.kgProducedPerKcalConsumed, item = Material(producer.producedElement.CreateTag())
+            },
+            butcherable = butcher?.drops?.Select(drop => new
+            {
+                id = drop.Key, amount = drop.Value, item = Material(drop.Key.ToTag(), drop.Value)
+            }).ToArray(),
+            fertility = fertility == null ? null : new
+            {
+                eggPrefab = fertility.eggPrefab.Name, fertility.baseFertileCycles, egg = Material(fertility.eggPrefab),
+                breedingWeights = fertility.initialBreedingWeights?.Select(weight => new
+                {
+                    egg = weight.egg.Name, weight.weight, item = Material(weight.egg)
+                }).ToArray()
+            },
+            incubation = incubation == null ? null : new
+            {
+                incubation.preventEggDrops, incubation.eggShellRatio, incubation.baseIncubationRate,
+                spawnedCreature = incubation.spawnedCreature.Name, item = Material(incubation.spawnedCreature)
+            },
+            elementDropper = dropper == null ? null : new
+            {
+                dropper.dirtyEmitElement, dropper.dirtyProbabilityPercent, dropper.dirtyCellToTargetMass,
+                dropper.dirtyMassPerDirty, dropper.dirtyMassReleaseOnDeath, dropper.emitDiseaseIdx, dropper.emitDiseasePerKg,
+                item = Material(dropper.dirtyEmitElement.CreateTag())
+            },
+            molt = molt == null ? null : new
+            {
+                molt.synchWithBehaviour, molt.onGrowDropID, molt.massToDrop, molt.amountName,
+                item = string.IsNullOrEmpty(molt.onGrowDropID) ? null : Material(molt.onGrowDropID.ToTag(), molt.massToDrop)
+            },
+            scaleGrowth = scale == null ? null : new
+            {
+                scale.levelCount, scale.defaultGrowthRate, scale.targetAtmosphere, scale.dropMass,
+                itemDroppedOnShear = scale.itemDroppedOnShear.Name, item = Material(scale.itemDroppedOnShear, scale.dropMass)
+            },
+            milkProduction = milk == null ? null : new
+            {
+                milk.element, milk.effectId, milk.Capacity, milk.CaloriesPerCycle, milk.HappinessRequired,
+                item = Material(milk.element.CreateTag())
+            }
+        };
+    }
+
+    private static bool HiddenPrefab(KPrefabID id) =>
+        id == null || id.HasTag(GameTags.DeprecatedContent) || id.HasTag(GameTags.HideFromCodex);
+
+    private object Geyser(GameObject prefab)
+    {
+        var config = prefab.GetComponent<GeyserConfigurator>();
+        var type = GeyserConfigurator.FindType(config.presetType);
+        if (type == null || type.id == GeyserConfigurator.GeyserType.BLANK_ID) return null;
+        return new
+        {
+            type.id, prefabId = prefab.PrefabID().Name, name = prefab.GetProperName(),
+            type.element, type.temperature, type.geyserTemperature, type.maxPressure, type.shape,
+            type.minRatePerCycle, type.maxRatePerCycle, type.minIterationLength, type.maxIterationLength,
+            type.minIterationPercent, type.maxIterationPercent, type.minYearLength, type.maxYearLength,
+            type.minYearPercent, type.maxYearPercent,
+            dlc = Dlc(prefab.GetComponent<KPrefabID>()), type.requiredDlcIds, type.forbiddenDlcIds,
+            icon = Icon(Def.GetUISprite(prefab)), output = Material(type.element.CreateTag())
+        };
+    }
+
+    private static object Duplicant()
+    {
+        var stats = TUNING.DUPLICANTSTATS.STANDARD;
+        var baseline = stats.BaseStats;
+        return new
+        {
+            oxygenUsedPerSecond = baseline.OXYGEN_USED_PER_SECOND,
+            oxygenToCo2Conversion = baseline.OXYGEN_TO_CO2_CONVERSION,
+            minCo2ToEmit = baseline.MIN_CO2_TO_EMIT,
+            caloriesBurnedPerCycle = baseline.CALORIES_BURNED_PER_CYCLE,
+            caloriesBurnedPerSecond = baseline.CALORIES_BURNED_PER_SECOND,
+            maxCalories = baseline.MAX_CALORIES,
+            bladderIncreasePerSecond = baseline.BLADDER_INCREASE_PER_SECOND,
+            peePerFloorPee = stats.Secretions.PEE_PER_FLOOR_PEE,
+            peePerToiletPee = stats.Secretions.PEE_PER_TOILET_PEE,
+            heatKilowatts = baseline.DUPLICANT_BASE_GENERATION_KILOWATTS
+        };
+    }
+}

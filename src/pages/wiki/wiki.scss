@@ -1,9 +1,20 @@
 .page.wiki {
   background-color: transparent;
 
-  .body {
+  gap: 8PX;
+  overflow: hidden;
+
+  .wiki-content {
     flex: 1;
-    overflow-y: auto;
+    height: 0;
+    min-height: 0;
+  }
+
+  .wiki-content-anchor {
+    height: 1PX;
+  }
+
+  .body {
     line-height: normal;
 
     .section {
@@ -55,4 +66,151 @@
   }
 
 
+
+  .wiki-search {
+    position: relative;
+    z-index: 2;
+    flex-shrink: 0;
+  }
+
+  .wiki-search-field,
+  .wiki-search-result,
+  .wiki-element-heading,
+  .wiki-page-status,
+  .wiki-search-status {
+    display: flex;
+    align-items: center;
+    gap: 8PX;
+  }
+
+  .wiki-search-field,
+  .wiki-search-results,
+  .wiki-search-status {
+    border-radius: 8PX;
+    background: #fff;
+  }
+
+  .wiki-search-field {
+    padding: 0 8PX 0 12PX;
+    min-height: 40PX;
+  }
+
+  .wiki-search-input {
+    flex: 1;
+    min-width: 0;
+    font-size: 14PX;
+  }
+
+  .wiki-search-results,
+  .wiki-search-status {
+    position: absolute;
+    top: calc(100% + 4PX);
+    left: 0;
+    width: 100%;
+    box-sizing: border-box;
+    box-shadow: 0 4PX 12PX rgba(44, 22, 35, 0.18);
+  }
+
+  .wiki-search-result {
+    height: 44PX;
+    box-sizing: border-box;
+    padding: 0 10PX;
+    border-bottom: 1PX solid #eee;
+    cursor: pointer;
+  }
+
+  .wiki-search-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wiki-tag {
+    flex: none;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2PX 6PX;
+    border-radius: 4PX;
+    background: #f3e6ee;
+    color: #703451;
+    font-size: 11PX;
+  }
+
+  .wiki-action,
+  .wiki-action-button {
+    color: #703451;
+    cursor: pointer;
+  }
+
+  .wiki-action-button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-width: 0;
+    height: 28PX;
+    margin: 0;
+    padding: 0 10PX;
+    border: 0;
+    border-radius: 6PX;
+    background: #f3e6ee;
+    font-size: 13PX;
+    line-height: 28PX;
+    white-space: nowrap;
+
+    &::after {
+      border: 0;
+    }
+  }
+
+  .wiki-search-status {
+    justify-content: space-between;
+    padding: 10PX;
+    font-size: 13PX;
+  }
+
+  .wiki-page-status {
+    justify-content: center;
+    min-height: 104PX;
+  }
+
+  .wiki-element {
+    padding: 10PX;
+    border: 1PX solid #eadce5;
+    border-radius: 8PX;
+    background: #fcf8fa;
+    font-size: 13PX;
+  }
+
+  .wiki-element-heading {
+    justify-content: space-between;
+    margin-bottom: 6PX;
+  }
+
+  .wiki-element-properties {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8PX;
+  }
+
+  .wiki-element-property {
+    display: flex;
+    flex-direction: column;
+    gap: 2PX;
+    overflow-wrap: anywhere;
+  }
+
+  .wiki-element-label {
+    color: #64535e;
+    font-size: 12PX;
+  }
+
+  .wiki-element-property .wiki-action {
+    text-decoration: underline;
+  }
 }

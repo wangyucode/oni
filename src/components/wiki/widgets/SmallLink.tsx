@@ -1,5 +1,7 @@
+import { useContext } from 'react';
+import { WikiContext } from '@/contexts/WikiContext';
 import { View, Text } from '@tarojs/components';
-import { LargeLinkWidget, ORIGIN_BASE } from '@/types/data';
+import { LargeLinkWidget } from '@/types/data';
 import FilteredImage from '@/components/ui/FilteredImage';
 import { getFilter } from '@/utils/utils';
 
@@ -9,14 +11,15 @@ interface LargeLinkProps {
 }
 
 const SmallLink = ({ data, onPush }: LargeLinkProps) => {
+  const { resolveImageUrl } = useContext(WikiContext);
   return (
     <View
       className='small-link bg-white px-8 flex items-center border border-gray rounded-4 gap-4 w-fit'
-      onClick={() => onPush(data.link)}
+      onClick={() => data.link && onPush(data.link)}
     >
       {data.icon && (
         <FilteredImage
-          src={`${ORIGIN_BASE}/upload/oni/v3${data.icon}`}
+          src={resolveImageUrl(data.icon)}
           iconFilter={getFilter(data.style)}
           style={{ width: 32, height: 32 }}
           mode='aspectFit'

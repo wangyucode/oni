@@ -22,22 +22,23 @@
 
 ---
 
-## Phase 2：Wiki 整体改造与静态图片压缩（进行中）
+## Phase 2：Wiki 整体改造与静态图片压缩（已实现并部署，待人工验收）
 
-### Part A：整体 Wiki 改造与游戏数据管线
-- [ ] 在 Mac 安装《缺氧》游戏，定位 `Assembly-CSharp.dll`、本地化 `.po` 与贴图资源路径
-- [ ] 审计前后端现有 Wiki 数据结构（`src/contexts/WikiContext.tsx`、`src/pages/wiki/`、`src/components/wiki/` 及后端接口），定义可版本化的统一 V4 Wiki Schema（与线上 2.2.x 隔离共存）
-- [ ] 搭建「游戏导出（反编译或轻量导出 Mod）→ 清洗校验 → Diff → 一键上传服务器（`/upload/oni/v4/`）」工作流
-- [ ] 重构小程序 Wiki 前端页面与交互组件，切至 V4 数据与资源路径
+### Part A：全 DLC 单一数据源与 V4 Wiki 管线
+- [x] 开发并安装本地 C# 导出 Mod（`tools/oni-exporter-mod/`，`pnpm wiki:mod:install`），基于本地 macOS《缺氧》（`U60-764961`，简体中文 `zh_klei`）实机全量导出本体 + 全部 5 个 DLC（眼冒金星 `EXPANSION1_ID`、寒霜行星包 `DLC2_ID`、仿生 `DLC3_ID`、史前 `DLC4_ID`、水生 `DLC5_ID`）至 `.cache/oni-v4-export/`（0 导出报错）
+- [x] 定义版本化 V4 Wiki 静态 JSON Schema（`docs/wiki-v4-schema.md`、`src/types/wiki.ts`、`src/types/wiki-url.mjs`），与线上 2.2.x 完全隔离于 `/upload/oni/v4/`
+- [x] 改造 `scripts/wiki-pipeline/` 彻底切换至 `.cache/oni-v4-export/` 唯一数据源，移除构建与图片流程对 `.cache/oni-v3/` 的依赖并过滤 `isDisabled` 废弃元素：`wiki:build`（1,327 页 + 1,327 条搜索索引 + 192 元素 + 9 张染色底图）→ `wiki:images` → `wiki:validate --require-images`（0 schema error / 0 missing image）→ `wiki:diff`（对比 V3 混合基线：+187 / -26 / ~1,140）→ `deploy-v4.sh --apply` 已部署至 `https://wycode.cn/upload/oni/v4/`
+- [x] 重构小程序 Wiki 前端（`WikiContext.tsx`、`wiki.tsx`、`WikiBreadcrumb.tsx`、`WikiSearch.tsx`、`WikiElementMeta.tsx` 及全部 widgets）切至 V4 静态 JSON 与图片路径，完成 H5 无头浏览器自动化冒烟（首页/分类/搜索/建筑/液气元素染色底图/生物/植物/DLC2/DLC5，0 断图 / 0 页面异常）及双端构建（`dist/weapp` 共 `1.1M`，`dist/h5` 共 `1.9M`，lint 0 error，`tsc --noEmit` 0 error）
+- [x] 同步导出 Phase 3 线性规划计算器所需的原始结构化数据 `.cache/oni-v4-export/calculator-data.json`（435 建筑、413 复杂配方、57 植物、170 小动物、31 间歇泉及复制人参数，已就绪）
 
 ### Part B：静态图片压缩优化
-- [ ] 对 V4 静态图片统一做批量压缩（如 WebP / 无损压缩），优化加载体验与流量占用（不改动线上 2.2.x 的 `/upload/oni/v3/` 目录）
+- [x] 批量压缩 Mod 导出的全部 1,360 张 UI 贴图至 `dist-v4/images/`：23,605,240 字节 → 5,860,048 字节（**节省 75.17%**；1,351 张 WebP + 9 张保留 PNG 染色底图，已上线至 `/upload/oni/v4/images/`，不改动线上 2.2.x 的 `/upload/oni/v3/` 目录）
 
 ---
 
 ## Phase 3：线性规划（LP）核心计算器（后续 Session）
 
-- [ ] 基于 Phase 2 游戏数据构建统一的物质/能源转换节点表（建筑、小动物、植物、复制人等）
+- [ ] 基于 Phase 2 Mod 导出的 `.cache/oni-v4-export/calculator-data.json` 构建统一的物质/能源转换节点表（建筑、小动物、植物、复制人等）
 - [ ] 引入轻量纯 TS 线性规划求解器（如 `yalps`），实现小程序本地实时求解：
   - 节点双模式：**固定值** / **待求解（允许小数）**
   - 资源三约束：**自由不限** / **自给自足（≥ 0）** / **完全消耗（= 0）**
@@ -45,11 +46,12 @@
 
 ---
 
-## Handoff（Phase 1 → Phase 2 交接）
+## Handoff（Phase 2 → Phase 3 交接）
 
-- **本地仓库**：`/Users/wayne/code/oni`（当前分支 `v4`，版本 `4.0.0`；注意远端 `origin/dev` 另有 1 个广告位相关提交 `02ecd60`）
-- **Phase 1 成果**：Taro 全面对齐至 `4.3.3`，NutUI 升级至 `4.0.0` / Icons `4.1.1`，小程序与 H5 构建均通过（`dist/weapp` 总大小 `1.0M`）。
+- **本地仓库**：`/Users/wayne/code/oni`（开发分支 `v4`，版本 `4.0.0`）
+- **线上 V4 静态资源**：已部署并验证 `https://wycode.cn/upload/oni/v4/wiki/manifest.json`、`search-index.json`、1,327 个全 DLC 页面 JSON 与 1,360 张压缩图片（1,351 WebP + 9 染色 PNG，`v3/` 与后端 `yml/` 保持未动）。
+- **Phase 3 数据就绪**：`.cache/oni-v4-export/calculator-data.json`（`U60-764961` 全 DLC 实机导出：435 建筑 / 413 配方 / 57 植物 / 170 小动物 / 31 间歇泉 / 复制人参数）可直接供 Phase 3 管线消费。
 - **人工确认项**：
-  1. 用微信开发者工具打开 `/Users/wayne/code/oni`（或 `dist/weapp`）真机/模拟器目视抽查页面样式（尤其是 `InputNumber`、`Collapse`、`Popup`、`Radio` 在 NutUI v4 下的外观与间距）。
-  2. 留意 `src/pages/other-tools/food/food.tsx:275` 有一处原有未使用参数 `preferredMachine`（`tsc` 报 `TS6133`），以及 NutUI v4 `InputNumber` 的一条无害 `postcss-calc` 压缩 warning（不阻断构建）。
-- **当前推进入口**：从 **Phase 2 Part A（整体 Wiki 改造）** 开始，确保所有新数据与静态资源均落在新路径 `/upload/oni/v4/` 下，与线上 2.2.x 无冲突共存。
+  1. 用微信开发者工具打开 `/Users/wayne/code/oni`（或 `dist/weapp`）真机/模拟器目视抽查 Wiki 搜索、WebP 图片加载、9 张染色底图（`FilteredImage`）及 DLC 词条展示。
+  2. 数据校验存在 123 条 Wiki 内部链接警告，需后续核查目标词条是否应当存在及链接行为。
+- **当前推进入口**：Phase 3（线性规划核心计算器）；Phase 2 的小程序人工验收与链接警告仍待处理。

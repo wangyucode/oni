@@ -272,7 +272,7 @@ export default function Food() {
     const warnings: string[] = [];
     const resolvedMaterials = new Set<string>();
 
-    const resolveMaterial = (material: string, rate: MaterialRate, trail: string[], preferredMachine?: string, preferredRecipeFullName?: string) => {
+    const resolveMaterial = (material: string, rate: MaterialRate, trail: string[], _preferredMachine?: string, preferredRecipeFullName?: string) => {
       if (!Number.isFinite(rate.value) || rate.value <= 1e-9) return;
       if (trail.includes(material)) {
         warnings.push(`检测到循环依赖：${[...trail, material].join(' → ')}`);

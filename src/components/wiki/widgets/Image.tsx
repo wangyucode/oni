@@ -1,6 +1,8 @@
+import { useContext } from 'react';
+import { WikiContext } from '@/contexts/WikiContext';
 
 import FilteredImage from "@/components/ui/FilteredImage";
-import { ImageWidget, ORIGIN_BASE } from "@/types/data";
+import { ImageWidget } from "@/types/data";
 import { getFilter } from "@/utils/utils";
 
 interface Props {
@@ -8,9 +10,10 @@ interface Props {
 }
 
 export default function Image({ data }: Props) {
+    const { resolveImageUrl } = useContext(WikiContext);
     return (
         <FilteredImage
-          src={`${ORIGIN_BASE}/upload/oni/v3${data.src}`}
+          src={resolveImageUrl(data.src)}
           iconFilter={getFilter(data.style)}
           style={{ width: 128, height: 128 }}
           mode='aspectFit'

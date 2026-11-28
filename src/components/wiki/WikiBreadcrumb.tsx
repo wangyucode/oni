@@ -1,8 +1,8 @@
 import { useImperativeHandle, forwardRef, useState, useContext, useCallback, useEffect, useRef } from 'react';
 import { View, Text, ScrollView } from '@tarojs/components';
 import Taro, { InterstitialAd } from '@tarojs/taro';
-import { WikiContext } from '@/contexts/WikiContext';
-import { Page } from '@/types/data';
+import { WikiContext, wikiUnavailablePage } from '@/contexts/WikiContext';
+import { normalizeWikiLink, WikiPageV4 } from '@/types/wiki';
 
 import './WikiBreadcrumb.scss';
 
@@ -11,11 +11,12 @@ export interface WikiBreadcrumbRef {
 }
 
 interface Props {
-  onPageChange?: (page: Page) => void;
+  onPageChange: (page: WikiPageV4 | null, link: string) => void;
 }
 
 const WikiBreadcrumb = forwardRef<WikiBreadcrumbRef, Props>(({ onPageChange }, ref) => {
-  const [stack, setStack] = useState<Page[]>([]);
+  const [stack, setStack] = useState<{ slug: string; page: WikiPageV4 }[]>([]);
+  const navigation = useRef(0);
   const { getPage } = useContext(WikiContext);
   const adRef = useRef<InterstitialAd | null>(null);
   const adLoadedRef = useRef(false);
@@ -65,36 +66,35 @@ const WikiBreadcrumb = forwardRef<WikiBreadcrumbRef, Props>(({ onPageChange }, r
     }
   }, [loadAd]);
 
-  const onPush = useCallback(async (link: string) => {
-    if (stack.some(page => page.link === link)) return;
-    try {
-      const page = await getPage(link);
-      loadAd();
-      setStack(prev => {
-        if (prev.some(p => p.link === link)) return prev;
-        const next = [...prev, page];
-        onPageChange?.(page);
-        if (next.length >= 3 && Math.random() > 0.5) {
-          showAd();
-        }
-        return next;
-      });
-    } catch (error) {
-      console.error('Failed to push wiki page:', error);
-    }
-  }, [getPage, loadAd, onPageChange, showAd, stack]);
-
   const onPopTo = useCallback((index: number) => {
+    navigation.current++;
     loadAd();
-    setStack(prev => {
-      const next = prev.slice(0, index + 1);
-      const currentPage = next[next.length - 1];
-      if (currentPage) {
-        onPageChange?.(currentPage);
-      }
-      return next;
-    });
-  }, [loadAd, onPageChange]);
+    const next = stack.slice(0, index + 1);
+    setStack(next);
+    onPageChange(stack[index].page, stack[index].slug);
+  }, [loadAd, onPageChange, stack]);
+
+  const onPush = useCallback(async (link: string) => {
+    const slug = normalizeWikiLink(link);
+    const existing = stack.findIndex(entry => entry.slug === slug);
+    if (existing !== -1) {
+      onPopTo(existing);
+      return;
+    }
+
+    const request = ++navigation.current;
+    onPageChange(null, link);
+    const page = await getPage(link);
+    if (request !== navigation.current) return;
+
+    if (page !== wikiUnavailablePage) {
+      loadAd();
+      const next = [...stack, { slug, page }];
+      setStack(next);
+      if (next.length >= 3 && Math.random() > 0.5) showAd();
+    }
+    onPageChange(page, link);
+  }, [getPage, loadAd, onPageChange, onPopTo, showAd, stack]);
 
   useImperativeHandle(ref, () => ({
     onPush
@@ -105,11 +105,11 @@ const WikiBreadcrumb = forwardRef<WikiBreadcrumbRef, Props>(({ onPageChange }, r
   return (
     <ScrollView scrollX className='wiki-breadcrumb-container rounded-8'>
       <View className='wiki-breadcrumb'>
-        {stack.map((page, index) => (
-          <View key={page.link + index} className='breadcrumb-item-wrapper'>
+        {stack.map(({ slug, page }, index) => (
+          <View key={slug} className='breadcrumb-item-wrapper'>
             <Text 
               className={`breadcrumb-item ${index === stack.length - 1 ? 'active' : ''}`}
-              onClick={() => index < stack.length - 1 && onPopTo(index)}
+              onClick={() => onPopTo(index)}
             >
               {page.title}
             </Text>

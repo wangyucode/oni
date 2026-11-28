@@ -140,7 +140,7 @@ export type ConversionWidget = {
     type: 'conversion';
     data: {
         from: ConversionItem[]; // div.conversion-items
-        fabricator: ConversionItem; // div.conversion-item.fabricator
+        fabricator: ConversionItem | null; // div.conversion-item.fabricator
         to: ConversionItem[]; // div.conversion-items
     };
 }
