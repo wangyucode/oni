@@ -86,6 +86,7 @@ export interface LPProject {
   name: string;
   nodes: LPNodeInstance[];
   resourceConstraints: Record<string, ResourceConstraintMode>;
+  disabledEdibles?: string[];
   createdAt: number;
   updatedAt: number;
 }

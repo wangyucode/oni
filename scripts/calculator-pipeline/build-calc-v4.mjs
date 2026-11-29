@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readExport = (file) => JSON.parse(readFileSync(resolve(root, '.cache/oni-v4-export', file), 'utf8'));
-const { buildings, duplicant, plants, critters, difficulty, plantBuffs } = readExport('calculator-data.json');
+const { buildings, complexRecipes, foods, duplicant, plants, critters, difficulty, plantBuffs } = readExport('calculator-data.json');
+const foodMap = new Map(foods.map((food) => [food.id, food]));
 const { elements, entries } = readExport('codex-export.json');
 const codexEntries = new Map(entries.map((entry) => [entry.id.toUpperCase(), entry]));
 const elementMap = new Map(elements.map((element) => [element.id, element]));
@@ -22,7 +23,7 @@ const inputVariants = {
 const variantItems = { SnailShell: { text: '缓螺壳', icon: { file: 'snail_lime_shell_0_ui_False.webp' } } };
 
 // These power ratings come from transformers or a critter proxy.
-const excludedBuildings = new Set(['PowerTransformer', 'PowerTransformerSmall', 'StaterpillarGenerator', 'Shower']);
+const excludedBuildings = new Set(['PowerTransformer', 'PowerTransformerSmall', 'StaterpillarGenerator', 'Shower', 'GourmetCookingStation', 'Smoker']);
 const resources = {
   __power__: { id: '__power__', name: '电力', kind: 'power' },
   __calories__: { id: '__calories__', name: '食物', kind: 'kcal' },
@@ -56,8 +57,8 @@ function registerResource(id, item, defaultKind = 'mass') {
       icon: resolveIcon(element?.icon ?? item?.icon),
     };
   }
-  const calories = item?.formattedValue?.match(/([\d,]+(?:\.\d+)?)千卡/);
-  if (calories && item.amount > 0 && !item.formattedValue.includes('/')) resources[id].caloriesPerUnit = Number(calories[1].replaceAll(',', '')) / item.amount;
+  const food = foodMap.get(id);
+  if (food?.canEatDirectly && food.caloriesPerUnit > 0) resources[id].caloriesPerUnit = food.caloriesPerUnit;
   return resources[id].name;
 }
 
@@ -180,6 +181,54 @@ function difference(target, base) {
   return result;
 }
 
+const cookingIds = ['MicrobeMusher', 'CookingStation', 'GourmetCookingStation', 'Deepfryer', 'Smoker', 'SushiBar', 'EggCracker'];
+const cookingGroups = new Map();
+for (const recipe of complexRecipes) for (const fabricator of recipe.fabricators ?? []) {
+  if (!cookingIds.includes(fabricator) || !recipe.time || !recipe.results?.length) continue;
+  const key = fabricator === 'EggCracker' ? fabricator : `${fabricator}:${recipe.results[0].material}`;
+  if (!cookingGroups.has(key)) cookingGroups.set(key, []);
+  cookingGroups.get(key).push(recipe);
+}
+for (const [key, recipes] of cookingGroups) {
+  const fabricator = key.split(':')[0];
+  const building = buildings.find(({ id }) => id === fabricator);
+  if (!building) continue;
+  const continuous = {};
+  addFlow(continuous, '__power__', -(building.powerConsumption ?? 0));
+  addFlow(continuous, '__heat__', (building.selfHeat ?? 0) + (building.exhaustHeat ?? 0));
+  for (const input of building.elementConverter?.consumedElements ?? []) {
+    registerResource(input.tag, input.item);
+    addFlow(continuous, input.tag, -input.MassConsumptionRate * 1000);
+  }
+  for (const output of building.elementConverter?.outputElements ?? []) {
+    registerResource(output.elementHash, output.item);
+    addFlow(continuous, output.elementHash, output.massGenerationRate * 1000);
+  }
+  const recipeFlows = recipes.map((recipe) => {
+    const flows = { ...continuous };
+    for (const [items, sign] of [[recipe.ingredients, -1], [recipe.results, 1]]) for (const item of items ?? []) {
+      if (item.doNotConsume && sign < 0) continue;
+      registerResource(item.material, item.item, 'count');
+      addFlow(flows, item.material, sign * item.amount / recipe.time * (resources[item.material].kind === 'mass' ? 1000 : 1));
+    }
+    return flows;
+  });
+  const first = recipes[0];
+  const common = new Set(first.ingredients.map((item) => item.material));
+  for (const recipe of recipes.slice(1)) for (const id of [...common]) if (!recipe.ingredients.some((item) => item.material === id)) common.delete(id);
+  const options = recipes.map((recipe, index) => ({
+    key: fabricator === 'EggCracker' ? recipe.ingredients[0].material : recipe.id,
+    label: recipe.ingredients.filter((item) => fabricator === 'EggCracker' || !common.has(item.material)).map((item) => resources[item.material].name).join('、') || '默认',
+    deltaFlows: difference(recipeFlows[index], recipeFlows[0]),
+  }));
+  const result = first.results[0];
+  nodes.push({ id: `building:${key}`, category: 'building', subCategory: '食物',
+    name: fabricator === 'EggCracker' ? cleanName(building.name) : `${resources[result.material].name}（${cleanName(building.name)}）`,
+    dlc: building.dlc?.requiredDlcIds ?? [], icon: resolveIcon(fabricator === 'EggCracker' ? building.icon : result.item?.icon),
+    flows: recipeFlows[0], variants: options.length > 1 ? [{ key: fabricator === 'EggCracker' ? 'egg' : 'recipe', label: fabricator === 'EggCracker' ? '蛋种' : '配方', options }] : undefined });
+}
+categoryIcons.building['食物'] = resolveIcon(codexEntries.get(codexEntries.get('MICROBEMUSHER')?.parentId?.toUpperCase())?.icon);
+
 categoryIcons.plant = { 植物: resolveIcon(codexEntries.get('PLANTS')?.icon) };
 const defaultGrowing = plants.find((plant) => plant.growing?.GROWTH_RATE && plant.growing?.WILD_GROWTH_RATE).growing;
 const defaultWildScale = defaultGrowing.WILD_GROWTH_RATE / defaultGrowing.GROWTH_RATE;
@@ -225,8 +274,8 @@ for (const plant of plants) {
       registerResource(product.cropId, product.item, 'count');
       const resource = resources[product.cropId];
       const rate = product.quantity / crop.cropDuration * (plant.branch?.maxBranchCount ?? 1);
-      const id = resource.caloriesPerUnit ? '__calories__' : product.cropId;
-      addFlow(flows, id, rate * (resource.caloriesPerUnit ?? (resource.kind === 'mass' ? 1000 : 1)));
+      const id = product.cropId;
+      addFlow(flows, id, rate * (resource.kind === 'mass' ? 1000 : 1));
       if (!growthFlows.includes(id)) growthFlows.push(id);
     }
   } else if (!plant.oxyfern && !plant.oxyCoral) {
@@ -339,15 +388,17 @@ for (const critter of critters) {
     const eggRate = 1 / (fertility.baseFertileCycles / 10 * 600);
     addFlow(flows, egg, eggRate);
     const options = [{ key: 'egg', label: '产蛋', deltaFlows: {} }];
-    const meat = (critter.butcherable ?? []).reduce((sum, drop) => {
+    const drops = (critter.butcherable ?? []).filter((drop) => drop.amount > 0);
+    for (const drop of drops) {
       registerResource(drop.id, drop.item, 'count');
-      return sum + drop.amount * (resources[drop.id].caloriesPerUnit ?? 0);
-    }, 0);
-    if (meat) {
+    }
+    if (drops.length) {
       const lifespanText = widgets(subEntry.contentContainers, 'CodexText').map((data) => data?.text ?? '').find((text) => text.includes('寿命') && /<b>[\d,.]+周期<\/b>/.test(text));
       const lifespan = Number(lifespanText?.match(/<b>([\d,.]+)周期<\/b>/)?.[1]?.replaceAll(',', ''));
       const netRate = lifespan > 0 ? Math.max(0, eggRate - 1 / (lifespan * 600)) : eggRate;
-      options.push({ key: 'meat', label: '产肉', deltaFlows: { [egg]: -eggRate, __calories__: netRate * meat } });
+      const deltaFlows = { [egg]: -eggRate };
+      for (const drop of drops) addFlow(deltaFlows, drop.id, netRate * drop.amount * (resources[drop.id].kind === 'mass' ? 1000 : 1));
+      options.push({ key: 'meat', label: '产肉', deltaFlows });
     }
     variants.push({ key: 'ranchOutput', label: '养殖产出', options });
   }

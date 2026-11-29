@@ -46,6 +46,7 @@ interface LPPlanContextValue extends PlanState {
   updateNode: (instanceId: string, patch: NodePatch) => MergeResult | undefined;
   removeNode: (instanceId: string) => void;
   cycleResourceConstraint: (resourceId: string) => void;
+  toggleEdibleFood: (resourceId: string) => void;
 }
 
 const STORAGE_KEY = 'lp_projects_v4';
@@ -188,7 +189,7 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
     switchProject: (projectId) => setState((current) => current.projects.some(({ id }) => id === projectId)
       ? { ...current, activeProjectId: projectId }
       : current),
-    clearProject: () => updateProject((project) => ({ ...project, nodes: [], resourceConstraints: {} })),
+    clearProject: () => updateProject((project) => ({ ...project, nodes: [], resourceConstraints: {}, disabledEdibles: [] })),
     addNode: ({ definition, mode, count, variantSelections }) => {
       const node = { ...createNode(definition.id, mode, normalizeSelections(definition, variantSelections)), count };
       const target = activeProject.nodes.find((other) => matchingNode(definition, node, other));
@@ -204,6 +205,10 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
       nodes: project.nodes.filter(({ id }) => id !== instanceId),
     })),
     cycleResourceConstraint,
+    toggleEdibleFood: (resourceId) => updateProject((project) => {
+      const disabled = project.disabledEdibles ?? [];
+      return { ...project, disabledEdibles: disabled.includes(resourceId) ? disabled.filter((id) => id !== resourceId) : [...disabled, resourceId] };
+    }),
   };
 
   return <LPPlanContext.Provider value={value}>{children}</LPPlanContext.Provider>;

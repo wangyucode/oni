@@ -9,6 +9,7 @@ internal sealed partial class WikiExport
     {
         public object[] buildings;
         public object[] complexRecipes;
+        public object[] foods;
         public object[] plants;
         public object[] critters;
         public object[] geysers;
@@ -32,6 +33,12 @@ internal sealed partial class WikiExport
             buildings = Records("building", Assets.BuildingDefs.Where(def => !def.Deprecated && !def.DebugOnly),
                 def => def.PrefabID, Building),
             complexRecipes = Records("recipe", ComplexRecipeManager.Get().recipes, recipe => recipe.id, Complex),
+            foods = Records("food", EdiblesManager.GetAllFoodTypes(), food => food.Id, food => new
+            {
+                id = food.Id, name = food.Name, caloriesPerUnit = food.CaloriesPerUnit / 1000f,
+                quality = food.Quality, canRot = food.CanRot, spoilTime = food.SpoilTime,
+                canEatDirectly = food.CaloriesPerUnit > 0 && Assets.TryGetPrefab(food.Id)?.GetComponent<Edible>() != null
+            }),
             plants = Records("plant", plants, prefab => prefab.name, Plant),
             critters = Records("critter", critters, prefab => prefab.name, Critter),
             geysers = Records("geyser", Assets.GetPrefabsWithComponent<GeyserConfigurator>(), prefab => prefab.name, Geyser),

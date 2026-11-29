@@ -27,31 +27,12 @@
 
 ---
 
-## Phase 3：线性规划（LP）核心计算器（进行中）
+## Phase 3：线性规划计算器（进行中）
 
-详细架构与已定规则见 `docs/phase3-lp-calculator-plan.md`。采用渐进式扩展策略，先验证 LP 主链路再逐步扩充节点类型：
+- 已接入基础建筑、标准复制人、植物与特殊植物、生长加速、小动物基础产出，以及真实食材流转、食用卡路里桥接和 7 个核心烹饪建筑（生蛋按游戏源码 `RawEggConfig` / `Edible` 保持可直食，可在 UI 一键禁食）。
 
-### Step 1：LP 主链路 + 基础建筑与标准复制人（已完成本地验证）
-- [x] 离线数据管线 `scripts/calculator-pipeline/build-calc-v4.mjs`：导出 43 个基础建筑（35 单模式 + 8 多模式变体）+ 1 个标准复制人 + 47 种资源 + 10 个官方建筑分类图标至 `dist-v4/calculator/nodes.json`
-- [x] 纯 TS 线性规划求解器 `src/lib/lp-solver/`（基于 `yalps`）：支持固定正整数 / 连续小数求解、资源三态约束（`不限` / `≥0` / `=0`）与中文无解诊断；14 项单元测试全通过
-- [x] 四段式移动端 Grid UI（`src/pages/index/`）：方案列表（新建/单选切换/删除，默认含 3 个固定复制人）→ 转换节点 3 列网格与多级分类 Grid 选择弹窗（含搜索）→ 资源平衡与约束（3 列物料网格 + 电力/热量/食物汇总 + `src/lib/lp-format.ts` 智能单位换算与紧凑小数）→ 全局设置（秒/周期）+ 微信广告
-- [x] 本地验证全部 0 error：`pnpm calc:build`、`pnpm calc:test`（14/14）、`npx tsc --noEmit`、`pnpm lint`、`pnpm build:h5`、`pnpm build:weapp`
+### 剩余 TODO & Handoff
 
-### Step 2：扩充植物与小动物节点（下一步）
-- [ ] 消费 `.cache/oni-v4-export/calculator-data.json` 中的 `plants`（57 种）与 `critters`（170 种），设计清晰的种植/驯养模型与必要变体（如植物人工/野生、小动物食谱/产出）
-- [ ] 打通食物卡路里（`kcal`）与计数物品（`count`，如蛋、芦苇纤维、食物单位）的资源展示与配平链路
-- [ ] 在 `NodePickerPopup` 中启用「植物」「动物」一级分类及对应百科图标，补充单测并完成本地双端构建验证
-
-### Step 3：复杂配方、间歇泉、复制人扩展与上线收尾
-- [ ] 按需接入 `complexRecipes`（413 个配方）、`geysers`（31 种间歇泉自定义产量）、仿生复制人/特质选项与全局难度设置
-- [ ] 下次重导游戏数据时，尝试自动启动《缺氧》导出并退出；验证成功后沉淀到 `AGENTS.md`
-- [ ] 将 `dist-v4/calculator/nodes.json` 部署至 `https://wycode.cn/upload/oni/v4/calculator/`
-- [ ] 微信开发者工具全量验收后，评估清理 `pages/other-tools/*` 与旧 `DataContext`
-
----
-
-## Handoff（Phase 3 Step 1 → Step 2）
-
-- **本地仓库**：`/Users/wayne/code/oni`（`v4` 分支，当前 Phase 3 Step 1 改动在工作区尚未 commit，也未部署远端）
-- **已就绪原始数据**：`.cache/oni-v4-export/calculator-data.json`（含 `plants: 57`、`critters: 170`、`complexRecipes: 413`、`geysers: 31`）与 `codex-export.json`
-- **下一步入口**：开展 **Phase 3 Step 2（接入植物与小动物）**，先确认植物/小动物的建模边界（含 `kcal` / `count` 资源与变体规则），再扩展 `build-calc-v4.mjs`、求解器、UI 与单测。
+- 小动物精养与补充机制：产蛋、孵化补充及驯养/野生精算。
+- 接入剩余工业/精炼 `complexRecipes`、间歇泉和仿生复制人。
+- 完成微信小程序与 H5 验证，将 `dist-v4/calculator/nodes.json` 部署线上；验收后清理旧工具页。

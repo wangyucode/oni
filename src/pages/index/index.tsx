@@ -88,7 +88,13 @@ export default function Index() {
           <Text>{name}</Text>
         </View>
         <Text className={`lp-rate ${rate < 0 ? 'lp-negative' : rate > 0 ? 'lp-positive' : 'lp-muted'}`}>{amount}</Text>
-        <Text className='lp-constraint'>{constraintLabels[mode]}</Text>
+        <View className='lp-balance-actions'>
+          <Text className='lp-constraint'>{constraintLabels[mode]}</Text>
+          {(dataset?.resources[id]?.caloriesPerUnit ?? 0) > 0 && <Text
+            className={`lp-edible${activeProject.disabledEdibles?.includes(id) ? ' lp-edible-disabled' : ''}`}
+            onClick={(event) => { event.stopPropagation(); plan.toggleEdibleFood(id); }}
+          >{activeProject.disabledEdibles?.includes(id) ? '禁食' : '可食'}</Text>}
+        </View>
       </View>
     );
   }

@@ -145,8 +145,8 @@ test('固定电解器受氢气归零约束时返回缺少消耗节点的诊断',
 
 test('建筑数据没有独立桥接节点，空气净化器按转换速率耗污染氧', () => {
   const buildings = dataset.nodes.filter(({ category }) => category === 'building');
-  assert.equal(buildings.filter(({ variants }) => !variants).length, 34);
-  assert.equal(buildings.filter(({ variants }) => variants).length, 8);
+  assert.equal(buildings.filter(({ variants }) => !variants).length, 58);
+  assert.equal(buildings.filter(({ variants }) => variants).length, 23);
   assert.ok(!dataset.nodes.some(({ id }) => id === 'building:Shower'));
   assert.ok(!Object.hasOwn(dataset.categoryIcons.building, '水管'));
   assert.ok(dataset.nodes.some(({ id }) => id === duplicant.nodeId));
@@ -218,7 +218,7 @@ test('野生米虱木', () => {
   const plant = definition('plant:BasicSingleHarvestPlant');
   const wild = resolveNodeFlows(plant, instance(plant.id, { cultivation: 'wild' }));
   near(wild.Dirt ?? 0, 0);
-  near(wild.__calories__ * 600, 50);
+  near(wild.BasicPlantFood * 600 * 600, 50);
   const result = run([{ ...duplicant, count: 3 }, instance(plant.id, { cultivation: 'wild' }, 'solve')], { __calories__: 'zero' });
   assert.equal(result.status, 'optimal');
   assert.ok(Math.abs(result.nodeValues[plant.id].value - 60) < 1e-5);
@@ -252,7 +252,7 @@ test('哈奇食谱、产肉和德雷科剪毛选项', () => {
   const sandstone = diet.options.find((option) => (resolveNodeFlows(hatch, instance(hatch.id, { diet: option.key })).SandStone ?? 0) < 0);
   assert.ok(sandstone);
   const flows = resolveNodeFlows(hatch, instance(hatch.id, { diet: sandstone.key, ranchOutput: 'meat' }));
-  assert.ok(flows.SandStone < 0 && flows.Carbon > 0 && flows.__calories__ > 0);
+  assert.ok(flows.SandStone < 0 && flows.Carbon > 0 && flows.Meat > 0);
   near(flows.HatchEgg ?? 0, 0);
   const drecko = definition('critter:Drecko');
   assert.ok(resolveNodeFlows(drecko, instance(drecko.id)).BasicFabric > 0);
@@ -303,7 +303,7 @@ const sourcePlant = (id) => exported.plants.find((plant) => plant.id === id);
 const plantFlows = (id, selections = {}) => resolveNodeFlows(definition(`plant:${id}`), instance(`plant:${id}`, selections));
 
 test('多分枝产量、消耗与肥料按选择计算', () => {
-  for (const [id, partial, output, input] of [['VineMother', 12, '__calories__', 'Water'], ['ForestTree', 3, 'WoodLog', 'DirtyWater'], ['SeaTree', 4, 'SeaFairy', 'DirtyWater']]) {
+  for (const [id, partial, output, input] of [['VineMother', 12, 'VineFruit', 'Water'], ['ForestTree', 3, 'WoodLog', 'DirtyWater'], ['SeaTree', 4, 'SeaFairy', 'DirtyWater']]) {
     const source = sourcePlant(id);
     const full = plantFlows(id);
     const reduced = plantFlows(id, { branches: String(partial), farmTinker: 'on' });
@@ -359,16 +359,73 @@ test('特殊植物按导出数据处理替代灌溉、气体和产物', () => {
 
 test('授粉、农民呵护和野生倍率叠加，水生不授粉且玉米强制授粉', () => {
   const id = 'MushroomPlant';
-  const base = plantFlows(id).__calories__;
+  const base = plantFlows(id).Mushroom;
   const wild = plantFlows(id, { cultivation: 'wild', farmTinker: 'on', pollination: 'ButterflyPollinated' });
   const p = sourcePlant(id);
   const tinker = exported.plantBuffs.farmTinker.effect.modifiers.find((m) => m.AttributeId === 'MaturityDelta').Value;
   const pollination = exported.plantBuffs.pollination.find((e) => e.Id === 'ButterflyPollinated').modifiers.find((m) => m.AttributeId === 'MaturityDelta').Value;
-  near(wild.__calories__, base * p.growing.WILD_GROWTH_RATE / p.growing.GROWTH_RATE * (1 + tinker + pollination));
+  near(wild.Mushroom, base * p.growing.WILD_GROWTH_RATE / p.growing.GROWTH_RATE * (1 + tinker + pollination));
   for (const aquatic of ['SeaTree', 'TubeWorm']) assert.ok(!definition(`plant:${aquatic}`).variants.some((group) => group.key === 'pollination'));
   const corn = definition('plant:GardenFoodPlant');
   const choices = corn.variants.find((group) => group.key === 'pollination').options;
   assert.equal(choices[0].key, 'ButterflyPollinated');
   assert.ok(!choices.some((option) => option.key === 'none'));
-  near(plantFlows('GardenFoodPlant').__calories__, corn.flows.__calories__ * (1 + pollination));
+  near(plantFlows('GardenFoodPlant').GardenFoodPlantFood, corn.flows.GardenFoodPlantFood * (1 + pollination));
+});
+
+test('食材桥接支持固定节点并防止透支', () => {
+  const plant = instance('plant:BasicSingleHarvestPlant');
+  const fixed = run([duplicant, { ...plant, count: 5 }], { __calories__: 'non_negative' });
+  assert.equal(fixed.status, 'optimal');
+  near(fixed.totals.calories, 0);
+  assert.ok(!Object.keys(fixed.nodeValues).some((id) => id.startsWith('eat:')));
+  const deficit = run([{ ...duplicant, count: 3 }, plant], { __calories__: 'non_negative' });
+  assert.equal(deficit.status, 'infeasible');
+  const raw = run([plant]);
+  assert.ok(raw.netFlows.BasicPlantFood > 0);
+});
+
+test('禁食米虱后烹饪链供给复制人', () => {
+  const plant = instance('plant:BasicSingleHarvestPlant', {}, 'solve');
+  const cooker = instance('building:CookingStation:PickledMeal', {}, 'solve');
+  const project = { nodes: [{ ...duplicant, count: 3 }, plant, cooker], resourceConstraints: { BasicPlantFood: 'non_negative', __calories__: 'zero' }, disabledEdibles: ['BasicPlantFood'] };
+  const result = solveLPPlan(dataset, project);
+  assert.equal(result.status, 'optimal');
+  near(result.nodeValues[plant.id].value, 15);
+  assert.ok(result.nodeValues[cooker.id].value > 0);
+  assert.equal(solveLPPlan(dataset, { ...project, nodes: project.nodes.slice(0, 2) }).status, 'infeasible');
+});
+
+test('漫花果在复制人和叶块兽之间分流', () => {
+  const critter = definition('critter:AlgaeStego');
+  const diet = critter.variants.find(({ key }) => key === 'diet').options.find((option) => (resolveNodeFlows(critter, instance(critter.id, { diet: option.key })).VineFruit ?? 0) < 0);
+  const solo = run([instance(critter.id, { diet: diet.key })]);
+  assert.equal(solo.status, 'optimal');
+  assert.ok(solo.netFlows.VineFruit < 0);
+  const result = run([{ ...duplicant, count: 3 }, instance('plant:VineMother', {}, 'solve'), instance(critter.id, { diet: diet.key })], { VineFruit: 'non_negative', __calories__: 'zero' });
+  assert.equal(result.status, 'optimal');
+  near(result.netFlows.VineFruit, 0);
+  near(result.totals.calories, 0);
+});
+
+test('烹饪建筑保留持续流和敲蛋变体', () => {
+  const egg = building('EggCracker');
+  assert.equal(egg.variants.find(({ key }) => key === 'egg').options.length, 53);
+  const gas = building('GourmetCookingStation:CookedMeat');
+  const gasNode = gas ?? dataset.nodes.find((n) => n.id.startsWith('building:GourmetCookingStation:'));
+  assert.ok(gasNode.flows.Methane < 0 && gasNode.flows.CarbonDioxide > 0);
+  const smoker = building('Smoker:SmokedDinosaurMeat');
+  assert.ok(smoker && smoker.flows.CarbonDioxide > 0);
+  assert.ok(smoker.variants.find(({ key }) => key === 'recipe').options.some(({ label }) => label.includes('木')));
+});
+
+test('哈奇蛋可经敲蛋桌和电动烤炉制成煎蛋卷', () => {
+  const hatch = instance('critter:Hatch', {}, 'solve');
+  const cracker = instance('building:EggCracker', { egg: 'HatchEgg' }, 'solve');
+  const cooker = instance('building:CookingStation:CookedEgg', {}, 'solve');
+  const project = { nodes: [duplicant, hatch, cracker, cooker], resourceConstraints: { HatchEgg: 'non_negative', RawEgg: 'non_negative', __calories__: 'zero' }, disabledEdibles: ['RawEgg'] };
+  const result = solveLPPlan(dataset, project);
+  assert.equal(result.status, 'optimal');
+  assert.ok(result.nodeValues[cracker.id].value > 0 && result.nodeValues[cooker.id].value > 0);
+  near(result.netFlows.RawEgg, 0);
 });

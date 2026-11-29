@@ -46,6 +46,8 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options:
   const netFlows: Record<string, number> = {};
   const nodeValues: LPSolveResult['nodeValues'] = Object.create(null);
   const solveFlows = new Map<string, Record<string, number>>();
+  const involved = new Set(Object.keys(project.resourceConstraints));
+  const edibleVariables = new Set<string>();
 
   function addFlows(flows: Record<string, number>, count: number) {
     for (const [resource, rate] of Object.entries(flows)) {
@@ -70,6 +72,7 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options:
   for (const instance of project.nodes) {
     const definition = definitions.get(instance.nodeId);
     const flows = definition ? resolveNodeFlows(definition, instance, options) : {};
+    Object.keys(flows).forEach((id) => involved.add(id));
     if (instance.mode === 'solve') {
       solveFlows.set(instance.id, flows);
     } else {
@@ -81,6 +84,16 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options:
   }
 
   const constraints: Record<string, { min?: number; equal?: number }> = {};
+  for (const foodId of involved) {
+    const calories = dataset.resources[foodId]?.caloriesPerUnit ?? 0;
+    if (calories <= 0 || project.disabledEdibles?.includes(foodId)) continue;
+    const id = `eat:${foodId}`;
+    edibleVariables.add(id);
+    solveFlows.set(id, { [foodId]: -1, [RESOURCE_CALORIES]: calories });
+    if (!project.resourceConstraints[foodId] || project.resourceConstraints[foodId] === 'free') {
+      constraints[foodId] = { min: Math.min(0, -(netFlows[foodId] ?? 0)) };
+    }
+  }
   const missingFlows: string[] = [];
   for (const [resource, mode] of Object.entries(project.resourceConstraints)) {
     if (mode === 'free') continue;
@@ -102,7 +115,7 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options:
 
   const variables = new Map<string, Record<string, number>>();
   for (const [id, flows] of solveFlows) {
-    const coefficients = { __obj__: 1 };
+    const coefficients = { __obj__: edibleVariables.has(id) ? 1e-6 : 1 };
     for (const resource of Object.keys(constraints)) {
       if (flows[resource]) coefficients[resource] = flows[resource];
     }
@@ -143,7 +156,7 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options:
     const solvedValues = new Map(solution.variables);
     for (const [id, flows] of solveFlows) {
       const value = Math.max(0, solvedValues.get(id) ?? 0);
-      nodeValues[id] = { value };
+      if (!edibleVariables.has(id)) nodeValues[id] = { value };
       addFlows(flows, value);
     }
 
