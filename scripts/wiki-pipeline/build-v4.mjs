@@ -19,6 +19,7 @@ const icons = new Map();
 const topEntrySlugs = new Set(
   codex.entries.filter(e => !e.disabled).map(e => normalizeWikiLink(e.id)),
 );
+const entriesBySlug = new Map(codex.entries.filter(e => !e.disabled).map(e => [normalizeWikiLink(e.id), e]));
 const subEntryToParent = new Map();
 for (const entry of codex.entries) {
   if (entry.disabled) continue;
@@ -373,11 +374,13 @@ function convertWidget(widget) {
 function convertConversionItem(item) {
   if (!item) return { link: '', icon: '', name: '', style: '' };
   const { icon, style } = iconToV4(item.icon);
-  const link = resolveEntryLink(item.linkID);
+  const missingName = !item.text || item.text.startsWith('MISSING.STRINGS.');
+  const entry = missingName ? entriesBySlug.get(normalizeWikiLink(item.linkID || item.id || '')) : null;
+  const link = resolveEntryLink(item.linkID || entry?.id);
   return {
     ...(link ? { link } : {}),
     icon: icon || '',
-    name: stripMarkup(item.text ?? item.id ?? ''),
+    name: stripMarkup((missingName && (entry?.name || entry?.title)) || item.text || item.id || ''),
     ...(style ? { style } : {}),
     ...(item.formattedValue ? { value: item.formattedValue } : {}),
   };

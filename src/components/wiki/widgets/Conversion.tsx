@@ -11,6 +11,32 @@ interface ConversionProps {
   onPush: (url: string) => void;
 }
 
+const renderValue = (value: string, onPush: (url: string) => void) => {
+  const parts: JSX.Element[] = [];
+  const pattern = /<link=["']?([^"'>]+)["']?>(.*?)<\/link>/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(value)) !== null) {
+    if (match.index > lastIndex) parts.push(<Text key={`text-${lastIndex}`}>{value.slice(lastIndex, match.index)}</Text>);
+    const link = `/entry/${encodeURIComponent(match[1])}`;
+    parts.push(
+      <Text
+        key={`link-${match.index}`}
+        className='text-primary'
+        onClick={event => {
+          event.stopPropagation();
+          onPush(link);
+        }}
+      >
+        {match[2]}
+      </Text>,
+    );
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < value.length) parts.push(<Text key={`text-${lastIndex}`}>{value.slice(lastIndex)}</Text>);
+  return parts;
+};
+
 const ConversionItem = ({ item, onPush, isFabricator = false }: { item: IConversionItem, onPush: (url: string) => void, isFabricator?: boolean }) => {
   const { resolveImageUrl } = useContext(WikiContext);
   return (
@@ -27,7 +53,7 @@ const ConversionItem = ({ item, onPush, isFabricator = false }: { item: IConvers
       <Text className={`text-sm ${isFabricator ? 'font-bold' : ''}`}>{item.name}</Text>
       {item.value && (
         <Text className='text-xs text-gray-500'>
-          {item.value}
+          {renderValue(item.value, onPush)}
         </Text>
       )}
     </View>
