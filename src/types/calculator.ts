@@ -54,6 +54,10 @@ export interface CalcDatasetV4 {
   buildVersion: string;
   gameVersion?: string;
   resources: Record<string, CalcResource>;
+  difficulty: {
+    calorieBurn: { id: string; label: string; tooltip: string; multiplier: number }[];
+    bionicWattage: { id: string; label: string; tooltip: string; deltaWatts: number }[];
+  };
   categoryIcons: Partial<Record<CalcNodeDef['category'], Record<string, CalcIcon>>>;
   nodes: CalcNodeDef[];
 }

@@ -44,6 +44,7 @@
 
 ### Step 3：复杂配方、间歇泉、复制人扩展与上线收尾
 - [ ] 按需接入 `complexRecipes`（413 个配方）、`geysers`（31 种间歇泉自定义产量）、仿生复制人/特质选项与全局难度设置
+- [ ] 下次重导游戏数据时，尝试自动启动《缺氧》导出并退出；验证成功后沉淀到 `AGENTS.md`
 - [ ] 将 `dist-v4/calculator/nodes.json` 部署至 `https://wycode.cn/upload/oni/v4/calculator/`
 - [ ] 微信开发者工具全量验收后，评估清理 `pages/other-tools/*` 与旧 `DataContext`
 

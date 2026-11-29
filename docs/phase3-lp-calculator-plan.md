@@ -3,6 +3,7 @@
 ## 1. 范围与核心原则
 
 - **目标**：将「产物计算」（`src/pages/index/index.tsx`）重构为基于线性规划（LP）的 V4 产线配平计算器，数据唯一来源为 Phase 2 导出的 `.cache/oni-v4-export/{calculator-data.json, codex-export.json}`。
+- **数据铁律**：所有计算器游戏数值必须来源于游戏源码或实机导出数据（`.cache/oni-v4-export/`），严禁凭经验硬编码；可辅以 https://oxygennotincluded.wiki.gg/ 核对机制与计算方法；导出 JSON 缺字段时，必须优先扩展 `tools/oni-exporter-mod/`，从游戏运行时或源码补导。
 - **渐进扩展**：Step 1 已跑通「基础建筑 + 标准复制人」完整闭环；后续按 **Step 2（植物 + 小动物）→ Step 3（复杂配方 + 间歇泉 + 仿生/特质）** 逐步扩展。
 - **保持克制**：遵循 `AGENTS.md`（避免过度设计，优先简单直接的实现）；`pages/other-tools/*` 与旧 `DataContext` 在 Phase 3 验收前保持不动。
 - **V4 路径隔离**：构建产物输出到 `dist-v4/calculator/nodes.json`（线上 `/upload/oni/v4/calculator/nodes.json`），图标复用 `/upload/oni/v4/images/`。
@@ -54,13 +55,15 @@ src/pages/index/（四段式 Grid UI）+ src/components/lp/{NodePickerPopup, Nod
 - **默认初始化与新增行为**：
   - 每次创建新方案（首次进入、点击「新建」、删除最后方案后的兜底方案）默认内置 **3 个固定标准复制人**（`duplicant:standard`, `count: 3`），资源约束默认全部不限；点击「清空」清空为空白方案。
   - 手动添加复制人默认 `fixed`，添加建筑等其他节点默认 `solve`。
+- **添加与合并**：在 `NodePickerPopup` 选定节点后，先打开复用 `NodeEditPopup` 的添加配置弹窗，选择固定值 / 待求解、数量及各 variants 模式，再点击「添加节点」。按 `(nodeId, 归一化后的 variantSelections)` 判重，间歇泉等独立 `customRate` 节点除外；双方均为 fixed 时累加数量，涉及 solve 时合并保留 solve，均显示 Toast。编辑时切换 variants 撞车也自动合并并 Toast 提示。
+- **复制人排泄模式规划**：四选一：抽水马桶（默认）、户外厕所、墙排马桶、排在地上；待实机重导数据后接入 `build-calc-v4.mjs`。
 - **资源三态约束**：点击资源格循环切换 `不限 (free)` → `≥0 (non_negative)` → `=0 (zero)`；无解时输出中文诊断（指出缺产出或消耗节点的受约束资源）。
 
 ### 3.4 四段式移动端 UI 与数值显示
 1. **方案面板**：加粗标题「方案」+ 右上角 `primary`「新建」；下方为方案列表，每行右侧含单选框（点击行或单选框切换）+ `danger` 描边「删除」。
 2. **转换节点面板**：右上角 `danger` 描边「清空」；3 列网格展示节点（含角标数量与变体标签）及「+ 添加转换节点」。
    - `NodePickerPopup`：顶部搜索框（有词直接网格过滤）+ 多级分类 Grid（一级大类隐藏空类，点击「建筑」进入 10 个官方分类图标网格，再进节点网格；单子类大类直接进节点网格，顶部面包屑返回）。
-   - `NodeEditPopup`：底部弹窗切换 `固定值 / 待求解`、调整数量/变体或移除节点。
+   - `NodeEditPopup`：底部弹窗切换 `固定值 / 待求解`、调整数量和变体；添加模式的主按钮为「添加节点」，编辑模式可移除节点。
 3. **资源平衡与约束面板**：3 列物料网格 + 3 列汇总（电力 / 热量 / 食物）。
    - `src/lib/lp-format.ts` 统一格式化：`< 1e-9` 归零、去尾零；`≥ 10` 保留 1 位小数、`< 10` 保留 2 位小数并处理进位升级；质量自动切换 `mg / g / kg / t`，电力 `W / kW`，热量 `DTU / kDTU / MDTU`，食物保持 `kcal`；求解节点数量在卡片角标保留 1 位小数（过小值保底 `0.04` / `<0.01`），编辑弹窗保留 2 位小数。
 4. **全局设置与广告**：时间单位切换（`秒 / 周期`），底部保留微信小程序 `AdCustom`。

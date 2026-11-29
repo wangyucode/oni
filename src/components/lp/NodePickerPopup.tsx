@@ -21,7 +21,7 @@ export function CalculatorIcon({ icon }: { icon?: CalcIcon }) {
   );
 }
 
-export { formatMass, formatNumber, formatPower, formatHeat, formatCalories, formatSolvedCount } from '@/lib/lp-format';
+export { formatMass, formatNumber, formatPower, formatHeat, formatCalories, formatCount, formatSolvedCount } from '@/lib/lp-format';
 
 interface Props {
   nodes: CalcNodeDef[];
@@ -75,16 +75,17 @@ export default function NodePickerPopup({ nodes, categoryIcons, onClose, onAdd }
           <View className='lp-grid'>
             {!query && !category && available.map(({ id, label }) => (
               <View className='lp-picker-cell' key={id} onClick={() => selectCategory(id)}>
-                <CalculatorIcon icon={nodes.find((node) => node.category === id)?.icon} />
+                <CalculatorIcon icon={(id === 'plant' ? categoryIcons?.plant?.['植物'] : undefined) ?? nodes.find((node) => node.category === id)?.icon} />
                 <Text>{label}</Text>
               </View>
             ))}
-            {!query && category && !subCategory && subCategories.map((name) => (
-              <View className='lp-picker-cell' key={name} onClick={() => setSubCategory(name)}>
+            {!query && category && !subCategory && subCategories.map((name) => {
+              const subNodes = categoryNodes.filter((node) => node.subCategory === name);
+              return <View className='lp-picker-cell' key={name} onClick={() => subNodes.length === 1 ? onAdd(subNodes[0]) : setSubCategory(name)}>
                 <CalculatorIcon icon={categoryIcons?.[category]?.[name]} />
                 <Text>{name}</Text>
-              </View>
-            ))}
+              </View>;
+            })}
             {(query || subCategory) && matching.map((node) => (
               <View className='lp-picker-cell' key={node.id} onClick={() => onAdd(node)}>
                 <CalculatorIcon icon={node.icon} />

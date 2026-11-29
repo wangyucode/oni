@@ -7,6 +7,26 @@ import { useCalculatorData } from './CalculatorDataContext';
 
 type NodePatch = Partial<Omit<LPNodeInstance, 'id' | 'nodeId'>>;
 
+type NodeConfig = { definition: CalcNodeDef; mode: LPNodeInstance['mode']; count: number; variantSelections: Record<string, string> };
+export type MergeResult = { merged: boolean; targetId: string; mode: LPNodeInstance['mode']; count: number };
+
+function normalizeSelections(definition: CalcNodeDef, selections: Record<string, string>) {
+  return Object.fromEntries((definition.variants ?? []).filter((group) => group.options.length).map((group) => [
+    group.key, group.options.some((option) => option.key === selections?.[group.key]) ? selections[group.key] : group.options[0].key,
+  ]));
+}
+
+function matchingNode(definition: CalcNodeDef, node: LPNodeInstance, candidate: LPNodeInstance) {
+  if (definition.category === 'geyser' || definition.customRate || node.customRate !== undefined || candidate.customRate !== undefined || node.nodeId !== candidate.nodeId) return false;
+  return JSON.stringify(normalizeSelections(definition, node.variantSelections)) === JSON.stringify(normalizeSelections(definition, candidate.variantSelections));
+}
+
+function mergeNodes(target: LPNodeInstance, source: LPNodeInstance): LPNodeInstance {
+  return target.mode === 'fixed' && source.mode === 'fixed'
+    ? { ...target, count: Math.min(Number.MAX_SAFE_INTEGER, target.count + source.count) }
+    : { ...target, mode: 'solve' };
+}
+
 interface PlanState {
   projects: LPProject[];
   activeProjectId: string;
@@ -15,12 +35,15 @@ interface PlanState {
 interface LPPlanContextValue extends PlanState {
   activeProject: LPProject;
   solution: LPSolveResult;
+  difficultyId: string;
+  setDifficultyId: (id: string) => void;
+  solverOptions: { calorieBurnMultiplier?: number; bionicDeltaWatts?: number };
   addProject: () => void;
   removeProject: (projectId: string) => void;
   switchProject: (projectId: string) => void;
   clearProject: () => void;
-  addNode: (nodeDef: CalcNodeDef) => void;
-  updateNode: (instanceId: string, patch: NodePatch) => void;
+  addNode: (config: NodeConfig) => MergeResult;
+  updateNode: (instanceId: string, patch: NodePatch) => MergeResult | undefined;
   removeNode: (instanceId: string) => void;
   cycleResourceConstraint: (resourceId: string) => void;
 }
@@ -83,11 +106,19 @@ export function useLPPlan() {
 export function LPPlanProvider({ children }: { children: ReactNode }) {
   const { dataset } = useCalculatorData();
   const [state, setState] = useState(readState);
+  const [difficultyId, setDifficultyId] = useState(() => {
+    try { return (Taro.getStorageSync('lp_difficulty_v4') as string) || 'Default'; } catch { return 'Default'; }
+  });
+  const solverOptions = useMemo(() => ({
+    calorieBurnMultiplier: dataset?.difficulty.calorieBurn.find(({ id }) => id === difficultyId)?.multiplier,
+    bionicDeltaWatts: dataset?.difficulty.bionicWattage.find(({ id }) => id === (difficultyId === 'Disabled' ? 'VeryEasy' : difficultyId))?.deltaWatts,
+  }), [dataset, difficultyId]);
+  useEffect(() => { try { Taro.setStorageSync('lp_difficulty_v4', difficultyId); } catch { /* Keep the setting in memory. */ } }, [difficultyId]);
   const activeProject = state.projects.find(({ id }) => id === state.activeProjectId) ?? state.projects[0];
   const solution = useMemo<LPSolveResult>(() => dataset
-    ? solveLPPlan(dataset, activeProject)
+    ? solveLPPlan(dataset, activeProject, solverOptions)
     : { status: 'error', nodeValues: {}, netFlows: {}, totals: { power: 0, heat: 0, calories: 0 }, diagnostics: '计算器数据尚未就绪' },
-  [dataset, activeProject]);
+  [dataset, activeProject, solverOptions]);
 
   useEffect(() => {
     try {
@@ -108,16 +139,18 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
     }));
   }
 
-  function updateNode(instanceId: string, patch: NodePatch) {
+  function updateNode(instanceId: string, patch: NodePatch): MergeResult | undefined {
     if (patch.count !== undefined && (!Number.isSafeInteger(patch.count) || patch.count < 1)) return;
-    updateProject((project) => ({
-      ...project,
-      nodes: project.nodes.map((node) => node.id === instanceId ? {
-        ...node,
-        ...patch,
-        variantSelections: { ...node.variantSelections, ...patch.variantSelections },
-      } : node),
-    }));
+    const node = activeProject.nodes.find(({ id }) => id === instanceId);
+    if (!node) return;
+    const updated = { ...node, ...patch, variantSelections: { ...node.variantSelections, ...patch.variantSelections } };
+    const definition = dataset?.nodes.find(({ id }) => id === node.nodeId);
+    const target = patch.variantSelections && definition && activeProject.nodes.find((other) => other.id !== instanceId && matchingNode(definition, updated, other));
+    const kept = target ? mergeNodes(target, updated) : updated;
+    updateProject((project) => ({ ...project, nodes: project.nodes
+      .filter((item) => !target || item.id !== instanceId)
+      .map((item) => item.id === kept.id ? kept : item) }));
+    return { merged: !!target, targetId: kept.id, mode: kept.mode, count: kept.count };
   }
 
   function cycleResourceConstraint(resourceId: string) {
@@ -134,6 +167,7 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
     ...state,
     activeProject,
     solution,
+    difficultyId, setDifficultyId, solverOptions,
     addProject: () => setState((current) => {
       let number = 1;
       while (current.projects.some(({ name }) => name === `方案${number}`)) number++;
@@ -155,13 +189,14 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
       ? { ...current, activeProjectId: projectId }
       : current),
     clearProject: () => updateProject((project) => ({ ...project, nodes: [], resourceConstraints: {} })),
-    addNode: (definition) => {
-      const mode = definition.category === 'duplicant' ? 'fixed' : 'solve';
-      const selections = Object.fromEntries((definition.variants ?? [])
-        .filter((group) => group.options.length)
-        .map((group) => [group.key, group.options[0].key]));
-      const node = createNode(definition.id, mode, selections);
-      updateProject((project) => ({ ...project, nodes: [...project.nodes, node] }));
+    addNode: ({ definition, mode, count, variantSelections }) => {
+      const node = { ...createNode(definition.id, mode, normalizeSelections(definition, variantSelections)), count };
+      const target = activeProject.nodes.find((other) => matchingNode(definition, node, other));
+      const kept = target ? mergeNodes(target, node) : node;
+      updateProject((project) => ({ ...project, nodes: target
+        ? project.nodes.map((item) => item.id === target.id ? kept : item)
+        : [...project.nodes, node] }));
+      return { merged: !!target, targetId: kept.id, mode: kept.mode, count: kept.count };
     },
     updateNode,
     removeNode: (instanceId) => updateProject((project) => ({

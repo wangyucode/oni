@@ -3,15 +3,16 @@ import Taro, { useShareAppMessage } from '@tarojs/taro';
 import { AdCustom, Picker, Radio, Text, View } from '@tarojs/components';
 import { Button, Cell, Loading } from '@nutui/nutui-react-taro';
 import { ArrowRight, Plus } from '@nutui/icons-react-taro';
-import NodePickerPopup, { CalculatorIcon, formatMass, formatPower, formatHeat, formatCalories, formatSolvedCount } from '@/components/lp/NodePickerPopup';
+import NodePickerPopup, { CalculatorIcon, formatMass, formatPower, formatHeat, formatCalories, formatCount, formatSolvedCount } from '@/components/lp/NodePickerPopup';
 import NodeEditPopup from '@/components/lp/NodeEditPopup';
 import GlobalSvgFilters from '@/components/ui/GlobalSvgFilters';
 import { useCalculatorData } from '@/contexts/CalculatorDataContext';
 import { useLPPlan } from '@/contexts/LPPlanContext';
+import type { MergeResult } from '@/contexts/LPPlanContext';
 import { transValue, useUnit } from '@/contexts/UnitContext';
 import { resolveNodeFlows } from '@/lib/lp-solver';
 import { RESOURCE_CALORIES, RESOURCE_HEAT, RESOURCE_POWER } from '@/types/calculator';
-import type { ResourceConstraintMode } from '@/types/calculator';
+import type { CalcNodeDef, LPNodeInstance, ResourceConstraintMode } from '@/types/calculator';
 import { sharedMessage } from '@/types/data';
 
 import './index.scss';
@@ -31,6 +32,7 @@ export default function Index() {
   const { timeUnit, setTimeUnit } = useUnit();
   const [showNodePicker, setShowNodePicker] = useState(false);
   const [editingId, setEditingId] = useState<string>();
+  const [adding, setAdding] = useState<{ definition: CalcNodeDef; node: LPNodeInstance }>();
 
   const definitions = useMemo(() => new Map(dataset?.nodes.map((node) => [node.id, node])), [dataset]);
   const filterIds = useMemo(() => {
@@ -53,13 +55,19 @@ export default function Index() {
   const resourceIds = new Set(Object.keys(activeProject.resourceConstraints));
   for (const { node, definition } of activeNodes) {
     if (!definition) continue;
-    Object.keys(resolveNodeFlows(definition, node)).forEach((id) => resourceIds.add(id));
+    Object.keys(resolveNodeFlows(definition, node, plan.solverOptions)).forEach((id) => resourceIds.add(id));
   }
   const materials = [...resourceIds]
     .map((id) => dataset.resources[id])
-    .filter((resource) => resource?.kind === 'mass')
+    .filter((resource) => resource?.kind === 'mass' || resource?.kind === 'count')
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
   const suffix = timeUnit === '秒' ? 's' : timeUnit;
+
+  function showMerge(result: MergeResult, definition: CalcNodeDef) {
+    if (!result.merged) return;
+    const unit = definition.category === 'duplicant' ? '人' : '台';
+    Taro.showToast({ title: result.mode === 'solve' ? '已合并为待求解节点' : `已合并同类节点，当前 ${result.count} ${unit}`, icon: 'none' });
+  }
 
   function confirm(title: string, content: string, action: () => void) {
     Taro.showModal({
@@ -90,7 +98,7 @@ export default function Index() {
       <GlobalSvgFilters extraFilterIds={filterIds} />
       <View className='lp-panel'>
         <View className='lp-section-header'>
-          <Text className='lp-heading'>方案</Text>
+          <Text className='lp-heading'>方案管理</Text>
           <Button size='small' type='primary' onClick={plan.addProject}>新建</Button>
         </View>
         {projects.map((project) => (
@@ -138,15 +146,18 @@ export default function Index() {
 
       <View className='lp-panel lp-balance'>
         <View className='lp-section-header'>
-          <Text className='lp-heading'>资源平衡与约束</Text>
+          <View className='lp-balance-heading'>
+            <Text className='lp-heading'>资源平衡与约束</Text>
+            <Text className='lp-hint'>点击卡片切换约束类型</Text>
+          </View>
           {solution.status === 'optimal' && <Text className='lp-optimal'>已平衡</Text>}
         </View>
         {solution.status !== 'optimal' && <View className='lp-diagnostic'>{solution.diagnostics || '求解失败'}</View>}
         {materials.length > 0 && (
           <View className='lp-grid lp-materials'>
-            {materials.map(({ id, name }) => {
+            {materials.map(({ id, name, kind }) => {
               const rate = solution.netFlows[id] ?? 0;
-              return balanceCell(id, name, rate, `${formatMass(transValue(rate, timeUnit))}/${suffix}`);
+              return balanceCell(id, name, rate, `${(kind === 'mass' ? formatMass : formatCount)(transValue(rate, timeUnit))}/${suffix}`);
             })}
           </View>
         )}
@@ -171,6 +182,18 @@ export default function Index() {
           }
           />
         </Picker>
+        <Picker mode='selector' range={dataset.difficulty.calorieBurn.map(({ label, multiplier }) => `${label} (${multiplier * 100}%)`)}
+          value={Math.max(0, dataset.difficulty.calorieBurn.findIndex(({ id }) => id === plan.difficultyId))}
+          onChange={({ detail }) => {
+            const option = dataset.difficulty.calorieBurn[Number(detail.value)];
+            if (option) plan.setDifficultyId(option.id);
+          }}
+        >
+          <Cell align='center' title='游戏难度' clickable extra={
+            <View className='lp-row lp-setting-value'><Text>{(() => { const option = dataset.difficulty.calorieBurn.find(({ id }) => id === plan.difficultyId) ?? dataset.difficulty.calorieBurn.find(({ id }) => id === 'Default'); return option ? `${option.label} (${option.multiplier * 100}%)` : ''; })()}</Text><ArrowRight size={12} /></View>
+          }
+          />
+        </Picker>
         </Cell.Group>
       </View>
 
@@ -178,15 +201,27 @@ export default function Index() {
         <NodePickerPopup nodes={dataset.nodes} categoryIcons={dataset.categoryIcons}
           onClose={() => setShowNodePicker(false)}
           onAdd={(definition) => {
-            plan.addNode(definition);
             setShowNodePicker(false);
+            setAdding({ definition, node: { id: '', nodeId: definition.id, mode: definition.category === 'duplicant' ? 'fixed' : 'solve', count: 1, variantSelections: Object.fromEntries((definition.variants ?? []).filter((group) => group.options.length).map((group) => [group.key, group.options[0].key])) } });
           }}
+        />
+      )}
+      {adding && (
+        <NodeEditPopup kind='add' definition={adding.definition} node={adding.node}
+          onChange={(patch) => setAdding({ ...adding, node: { ...adding.node, ...patch, variantSelections: { ...adding.node.variantSelections, ...patch.variantSelections } } })}
+          onAdd={() => {
+            showMerge(plan.addNode({ definition: adding.definition, mode: adding.node.mode, count: adding.node.count, variantSelections: adding.node.variantSelections }), adding.definition);
+            setAdding(undefined);
+          }}
+          onClose={() => setAdding(undefined)}
         />
       )}
       {editing?.definition && (
         <NodeEditPopup definition={editing.definition} node={editing.node}
-          solvedValue={solution.nodeValues[editing.node.id]?.value}
-          onChange={(patch) => plan.updateNode(editing.node.id, patch)}
+          onChange={(patch) => {
+            const result = plan.updateNode(editing.node.id, patch);
+            if (result?.merged && editing.definition) { showMerge(result, editing.definition); setEditingId(result.targetId); }
+          }}
           onRemove={() => {
             plan.removeNode(editing.node.id);
             setEditingId(undefined);

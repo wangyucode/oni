@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readExport = (file) => JSON.parse(readFileSync(resolve(root, '.cache/oni-v4-export', file), 'utf8'));
-const { buildings, duplicant } = readExport('calculator-data.json');
+const { buildings, duplicant, plants, critters, difficulty } = readExport('calculator-data.json');
 const { elements, entries } = readExport('codex-export.json');
 const codexEntries = new Map(entries.map((entry) => [entry.id.toUpperCase(), entry]));
 const elementMap = new Map(elements.map((element) => [element.id, element]));
@@ -22,7 +22,7 @@ const inputVariants = {
 const variantItems = { SnailShell: { text: '缓螺壳', icon: { file: 'snail_lime_shell_0_ui_False.webp' } } };
 
 // These power ratings come from transformers or a critter proxy.
-const excludedBuildings = new Set(['PowerTransformer', 'PowerTransformerSmall', 'StaterpillarGenerator']);
+const excludedBuildings = new Set(['PowerTransformer', 'PowerTransformerSmall', 'StaterpillarGenerator', 'Shower']);
 const resources = {
   __power__: { id: '__power__', name: '电力', kind: 'power' },
   __calories__: { id: '__calories__', name: '食物', kind: 'kcal' },
@@ -34,27 +34,30 @@ const storyBuildings = new Set(['MassiveHeatSink', 'MegaBrainTank']);
 const imagesDir = resolve(root, 'dist-v4/images');
 
 function resolveIcon(icon) {
-  if (!icon || existsSync(resolve(imagesDir, icon.file))) return icon ?? undefined;
+  if (!icon) return undefined;
   const webp = icon.file.replace(/\.(?:png|jpe?g)$/i, '.webp');
-  return existsSync(resolve(imagesDir, webp)) ? { ...icon, file: webp } : icon;
+  if (existsSync(resolve(imagesDir, webp))) return { ...icon, file: webp };
+  return existsSync(resolve(imagesDir, icon.file)) ? icon : undefined;
 }
 const phaseByName = { Solid: 'solid', Liquid: 'liquid', Gas: 'gas' };
 const phaseByStateBits = [undefined, 'gas', 'liquid', 'solid'];
 const cleanName = (name) => name?.replace(/<[^>]+>/g, '').trim();
 const roundRate = (rate) => Math.round(rate * 1000) / 1000;
 
-function registerResource(id, item) {
+function registerResource(id, item, defaultKind = 'mass') {
   if (!resources[id]) {
     const element = elementMap.get(id);
     const state = element?.state;
     resources[id] = {
       id,
       name: cleanName(element?.localizedName || item?.text) || id,
-      kind: 'mass',
+      kind: element ? 'mass' : /(?:千克|克)(?:\/|$)/.test(item?.formattedValue ?? '') ? 'mass' : /(?:单位|千卡|生长进度)/.test(item?.formattedValue ?? '') ? 'count' : defaultKind,
       phase: typeof state === 'number' ? phaseByStateBits[state & 3] : phaseByName[state],
       icon: resolveIcon(element?.icon ?? item?.icon),
     };
   }
+  const calories = item?.formattedValue?.match(/([\d,]+(?:\.\d+)?)千卡/);
+  if (calories && item.amount > 0 && !item.formattedValue.includes('/')) resources[id].caloriesPerUnit = Number(calories[1].replaceAll(',', '')) / item.amount;
   return resources[id].name;
 }
 
@@ -131,8 +134,6 @@ for (const building of buildings) {
   if (!categoryIcon || !existsSync(resolve(imagesDir, categoryIcon.file))) {
     throw new Error(`建筑分类缺少图标：${subCategory}`);
   }
-  categoryIcons.building[subCategory] = categoryIcon;
-
   nodes.push({
     id: `building:${building.id}`,
     subCategory,
@@ -143,6 +144,145 @@ for (const building of buildings) {
     flows,
     variants: variants.length ? variants : undefined,
   });
+  categoryIcons.building[subCategory] = categoryIcon;
+}
+
+// Walk nested collapsible panels as well as ordinary codex containers.
+function widgets(value, type, result = []) {
+  if (!value || typeof value !== 'object') return result;
+  if (value.type === type) result.push(value.data);
+  for (const child of Object.values(value)) widgets(child, type, result);
+  return result;
+}
+
+function addFlow(flows, id, rate) {
+  if (id && Number.isFinite(rate) && rate) flows[id] = (flows[id] ?? 0) + rate;
+}
+
+function panelFlows(panel) {
+  const flows = {};
+  for (const [side, sign] of [['from', -1], ['to', 1]]) {
+    for (const { continuous, item } of panel[side] ?? []) {
+      if (!continuous || !item?.id || !Number.isFinite(item.amount)) continue;
+      registerResource(item.id, item, 'count');
+      addFlow(flows, item.id, sign * item.amount * (resources[item.id].kind === 'mass' ? 1000 : 1));
+    }
+  }
+  return flows;
+}
+
+function difference(target, base) {
+  const result = {};
+  for (const id of new Set([...Object.keys(base), ...Object.keys(target)])) {
+    const delta = (target[id] ?? 0) - (base[id] ?? 0);
+    if (delta) result[id] = delta;
+  }
+  return result;
+}
+
+categoryIcons.plant = { 植物: resolveIcon(codexEntries.get('PLANTS')?.icon) };
+for (const plant of plants) {
+  // VineMother's panels describe variable harvest ranges, not a fixed production rate.
+  if (plant.id === 'VineMother') continue;
+  const flows = {};
+  const inputs = {};
+  const raw = {};
+  for (const input of [...(plant.irrigation?.consumedElements ?? []), ...(plant.fertilization ?? [])]) {
+    registerResource(input.tag, input.item);
+    addFlow(inputs, input.tag, -input.massConsumptionRate * 1000);
+  }
+  if (plant.crop?.products?.length && plant.crop.cropDuration > 0) {
+    Object.assign(flows, inputs);
+    for (const product of plant.crop.products) {
+      registerResource(product.cropId, product.item, 'count');
+      const resource = resources[product.cropId];
+      const rate = product.quantity / plant.crop.cropDuration;
+      if (resource.caloriesPerUnit) {
+        addFlow(flows, '__calories__', rate * resource.caloriesPerUnit);
+        addFlow(raw, '__calories__', -rate * resource.caloriesPerUnit);
+        addFlow(raw, product.cropId, rate * (resource.kind === 'mass' ? 1000 : 1));
+      } else addFlow(flows, product.cropId, rate * (resource.kind === 'mass' ? 1000 : 1));
+    }
+  } else {
+    const entry = codexEntries.get(plant.id.toUpperCase());
+    const panel = widgets(entry?.contentContainers, 'CodexConversionPanel').find((p) => p.fabricator?.id === plant.id && p.to?.some(({ continuous, item }) => continuous && item?.amount > 0));
+    if (panel) Object.assign(flows, panelFlows(panel));
+  }
+  if (!Object.values(flows).some((rate) => rate > 0)) continue;
+  const variants = [];
+  if (plant.irrigation || plant.fertilization || plant.growing) {
+    const wild = {};
+    for (const [id, rate] of Object.entries(inputs)) addFlow(wild, id, -rate);
+    for (const [id, rate] of Object.entries(flows)) if (rate > 0 || (rate < 0 && !(id in inputs))) addFlow(wild, id, -rate * 0.75);
+    const options = [
+      { key: 'domestic', label: '人工种植', deltaFlows: {} },
+      { key: 'wild', label: '野生种植', deltaFlows: wild },
+    ];
+    if (Object.keys(raw).length) options.push({ key: 'domestic_raw', label: '人工(留食材)', deltaFlows: raw });
+    variants.push({ key: 'cultivation', label: '种植方式', options });
+  }
+  nodes.push({ id: `plant:${plant.id}`, category: 'plant', subCategory: '植物', name: cleanName(plant.name), dlc: plant.dlc?.requiredDlcIds ?? [], icon: resolveIcon(plant.icon), flows, variants: variants.length ? variants : undefined });
+}
+
+const speciesByCritter = new Map();
+for (const entry of entries.filter((e) => e.parentId === 'CREATURES' && e.id.endsWith('SPECIES'))) {
+  for (const subEntry of entry.subEntries ?? []) speciesByCritter.set(subEntry.id, { entry, subEntry });
+}
+categoryIcons.critter = {};
+for (const critter of critters) {
+  if (/(?:Baby|Egg)$/i.test(critter.id) || critter.incubation != null) continue;
+  const match = speciesByCritter.get(critter.id);
+  if (!match) continue;
+  const { entry, subEntry } = match;
+  const panels = widgets(subEntry.contentContainers, 'CodexConversionPanel');
+  const diets = [];
+  const seen = new Set();
+  for (const panel of panels.filter((p) => p.fabricator?.id === critter.id && p.from?.length)) {
+    const flows = panelFlows(panel);
+    const key = JSON.stringify(Object.entries(flows).sort(([a], [b]) => a.localeCompare(b)));
+    if (!Object.keys(flows).length || seen.has(key)) continue;
+    seen.add(key);
+    diets.push({ label: cleanName(panel.title), flows });
+  }
+  const choices = diets;
+  const flows = { ...(choices[0]?.flows ?? {}) };
+  const variants = [];
+  if (choices.length > 1) variants.push({ key: 'diet', label: '食谱', options: choices.map((diet, index) => ({ key: `diet_${index}`, label: diet.label, deltaFlows: difference(diet.flows, choices[0].flows) })) });
+  if (critter.milkProduction) {
+    const panel = panels.find((p) => p.fabricator?.id === 'MilkingStation' && p.to?.some(({ item }) => item?.id === critter.milkProduction.element));
+    if (panel) for (const [id, rate] of Object.entries(panelFlows(panel))) if (rate > 0) addFlow(flows, id, rate);
+  }
+  const scale = critter.scaleGrowth;
+  if (scale?.itemDroppedOnShear && scale.dropMass > 0 && scale.defaultGrowthRate > 0) {
+    const id = scale.itemDroppedOnShear;
+    registerResource(id, scale.item, 'count');
+    const rate = scale.dropMass * scale.defaultGrowthRate * (resources[id].kind === 'mass' ? 1000 : 1);
+    addFlow(flows, id, rate);
+    variants.push({ key: 'shear', label: '剪毛', options: [{ key: 'yes', label: '剪毛', deltaFlows: {} }, { key: 'no', label: '不剪毛', deltaFlows: { [id]: -rate } }] });
+  }
+  const fertility = critter.fertility;
+  if (fertility?.baseFertileCycles > 0 && fertility.eggPrefab) {
+    const egg = fertility.eggPrefab;
+    registerResource(egg, fertility.egg, 'count');
+    const eggRate = 1 / (fertility.baseFertileCycles / 10 * 600);
+    addFlow(flows, egg, eggRate);
+    const options = [{ key: 'egg', label: '产蛋', deltaFlows: {} }];
+    const meat = (critter.butcherable ?? []).reduce((sum, drop) => {
+      registerResource(drop.id, drop.item, 'count');
+      return sum + drop.amount * (resources[drop.id].caloriesPerUnit ?? 0);
+    }, 0);
+    if (meat) {
+      const lifespanText = widgets(subEntry.contentContainers, 'CodexText').map((data) => data?.text ?? '').find((text) => text.includes('寿命') && /<b>[\d,.]+周期<\/b>/.test(text));
+      const lifespan = Number(lifespanText?.match(/<b>([\d,.]+)周期<\/b>/)?.[1]?.replaceAll(',', ''));
+      const netRate = lifespan > 0 ? Math.max(0, eggRate - 1 / (lifespan * 600)) : eggRate;
+      options.push({ key: 'meat', label: '产肉', deltaFlows: { [egg]: -eggRate, __calories__: netRate * meat } });
+    }
+    variants.push({ key: 'ranchOutput', label: '养殖产出', options });
+  }
+  if (!Object.values(flows).some(Boolean) && !variants.length) continue;
+  const subCategory = cleanName(entry.name);
+  categoryIcons.critter[subCategory] = resolveIcon(entry.icon);
+  nodes.push({ id: `critter:${critter.id}`, category: 'critter', subCategory, name: cleanName(critter.name), dlc: critter.dlc?.requiredDlcIds ?? [], icon: resolveIcon(critter.icon), flows, variants: variants.length ? variants : undefined });
 }
 
 const duplicantIcon = resolveIcon(codexEntries.get('DUPLICANTS')?.icon)?.file;
@@ -150,7 +290,25 @@ if (!duplicantIcon || !existsSync(resolve(imagesDir, duplicantIcon))) {
   throw new Error(`缺少复制人图标：${duplicantIcon}`);
 }
 registerResource('Oxygen');
+registerResource('ContaminatedOxygen');
 registerResource('CarbonDioxide');
+const pollutedRate = duplicant.contaminatedLungsIsMultiplier
+  ? duplicant.oxygenUsedPerSecond * (1 + duplicant.contaminatedLungsAirDelta)
+  : duplicant.oxygenUsedPerSecond + duplicant.contaminatedLungsAirDelta;
+const oxygenFlows = { Oxygen: -roundRate(duplicant.oxygenUsedPerSecond * 1000), CarbonDioxide: roundRate(duplicant.oxygenUsedPerSecond * duplicant.oxygenToCo2Conversion * 1000) };
+const pollutedFlows = { ContaminatedOxygen: -roundRate(pollutedRate * 1000), CarbonDioxide: roundRate(pollutedRate * duplicant.oxygenToCo2Conversion * 1000) };
+const usesPerSecond = duplicant.bladderIncreasePerSecond / 100;
+const flush = buildings.find(({ id }) => id === 'FlushToilet').flushToilet;
+const wall = buildings.find(({ id }) => id === 'WallToilet').flushToilet;
+const outhouse = buildings.find(({ id }) => id === 'Outhouse').toilet;
+const flushFlows = (toilet) => ({ [toilet.water.id]: -toilet.massConsumedPerUse * 1000 * usesPerSecond, [toilet.outputElement]: toilet.massEmittedPerUse * 1000 * usesPerSecond });
+const toiletFlows = [
+  flushFlows(flush),
+  { [outhouse.dirt.id]: -outhouse.dirtUsedPerFlush * 1000 * usesPerSecond, [outhouse.solidWastePerUse.elementID]: (outhouse.dirtUsedPerFlush + outhouse.solidWastePerUse.mass) * 1000 * usesPerSecond },
+  flushFlows(wall),
+  { [duplicant.floorPeeElement]: duplicant.peePerFloorPee * 1000 * usesPerSecond },
+];
+for (const flows of toiletFlows) for (const id of Object.keys(flows)) registerResource(id);
 nodes.unshift({
   id: 'duplicant:standard',
   category: 'duplicant',
@@ -159,11 +317,17 @@ nodes.unshift({
   dlc: [],
   icon: { file: duplicantIcon },
   flows: {
-    Oxygen: -duplicant.oxygenUsedPerSecond * 1000,
-    CarbonDioxide: duplicant.oxygenUsedPerSecond * duplicant.oxygenToCo2Conversion * 1000,
+    ...oxygenFlows,
     __calories__: -Math.abs(duplicant.caloriesBurnedPerSecond) / 1000,
     __heat__: roundRate(duplicant.heatKilowatts),
+    ...toiletFlows[0],
   },
+  variants: [{ key: 'breath', label: '呼吸方式', options: [
+    { key: 'oxygen', label: '氧气', deltaFlows: {} },
+    { key: 'polluted', label: '污染氧', deltaFlows: difference(pollutedFlows, oxygenFlows) },
+  ] }, { key: 'toilet', label: '排泄方式', options: ['抽水马桶', '户外厕所', '墙排马桶', '排在地上'].map((label, index) => ({
+    key: ['flush', 'outhouse', 'wall', 'floor'][index], label, deltaFlows: difference(toiletFlows[index], toiletFlows[0]),
+  })) }],
 });
 
 const outDir = resolve(root, 'dist-v4/calculator');
@@ -172,15 +336,18 @@ writeFileSync(resolve(outDir, 'nodes.json'), JSON.stringify({
   schemaVersion: 4,
   buildVersion: new Date().toISOString(),
   resources,
+  difficulty,
   categoryIcons,
   nodes,
 }));
 
-const multiModeCount = nodes.filter((node) => node.variants).length;
-console.log(`单模式建筑 ${nodes.length - multiModeCount - 1}，多模式建筑 ${multiModeCount}，复制人 1，资源总数 ${Object.keys(resources).length}`);
+const multiModeCount = nodes.filter((node) => node.category === 'building' && node.variants).length;
+console.log(`单模式建筑 ${nodes.filter((node) => node.category === 'building').length - multiModeCount}，多模式建筑 ${multiModeCount}，复制人 1，资源总数 ${Object.keys(resources).length}`);
 
 const categoryCounts = nodes.filter((node) => node.category === 'building').reduce((counts, node) => {
   counts[node.subCategory] = (counts[node.subCategory] ?? 0) + 1;
   return counts;
 }, {});
 console.log('建筑分类：', categoryCounts);
+
+console.log(`植物 ${nodes.filter((node) => node.category === 'plant').length}，小动物 ${nodes.filter((node) => node.category === 'critter').length}，物种 ${Object.keys(categoryIcons.critter).length}，资源 ${Object.keys(resources).length}`);

@@ -43,8 +43,28 @@
   min-height: 28PX;
 }
 
+.lp-balance-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8PX;
+}
+
+.lp-hint {
+  font-size: 11PX;
+  color: #8c8c8c;
+}
+
 .lp-wrap {
   flex-wrap: wrap;
+}
+
+.lp-label {
+  font-weight: 700;
+}
+
+.lp-count-input .nut-inputnumber-input {
+  border: 1PX solid #d8d8d8;
+  border-radius: 4PX;
 }
 
 .lp-heading {
@@ -201,7 +221,7 @@
 .lp-picker,
 .lp-editor {
   padding: 14PX;
-  padding-bottom: calc(14PX + env(safe-area-inset-bottom));
+  padding-bottom: calc(64PX + env(safe-area-inset-bottom));
   background: #fff;
 }
 

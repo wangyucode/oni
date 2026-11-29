@@ -10,7 +10,9 @@ import { RESOURCE_CALORIES, RESOURCE_HEAT, RESOURCE_POWER } from '../../types/ca
 
 const FLOAT_ZERO = 1e-7;
 
-export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance): Record<string, number> {
+export interface LPSolverOptions { calorieBurnMultiplier?: number; bionicDeltaWatts?: number }
+
+export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance, options: LPSolverOptions = {}): Record<string, number> {
   const flows = { ...nodeDef.flows };
   for (const group of nodeDef.variants ?? []) {
     const option = group.options.find(({ key }) => key === instance.variantSelections[group.key]);
@@ -19,10 +21,14 @@ export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance)
       if (Math.abs(flows[resource]) < FLOAT_ZERO) delete flows[resource];
     }
   }
+  if (nodeDef.category === 'duplicant') {
+    if (flows[RESOURCE_CALORIES] < 0) flows[RESOURCE_CALORIES] *= options.calorieBurnMultiplier ?? 1;
+    if (flows[RESOURCE_POWER] < 0) flows[RESOURCE_POWER] = Math.min(0, flows[RESOURCE_POWER] - (options.bionicDeltaWatts ?? 0));
+  }
   return flows;
 }
 
-export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject): LPSolveResult {
+export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject, options: LPSolverOptions = {}): LPSolveResult {
   const definitions = new Map(dataset.nodes.map((node) => [node.id, node]));
   const netFlows: Record<string, number> = {};
   const nodeValues: LPSolveResult['nodeValues'] = Object.create(null);
@@ -50,7 +56,7 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject): LPSolve
 
   for (const instance of project.nodes) {
     const definition = definitions.get(instance.nodeId);
-    const flows = definition ? resolveNodeFlows(definition, instance) : {};
+    const flows = definition ? resolveNodeFlows(definition, instance, options) : {};
     if (instance.mode === 'solve') {
       solveFlows.set(instance.id, flows);
     } else {
@@ -92,7 +98,32 @@ export function solveLPPlan(dataset: CalcDatasetV4, project: LPProject): LPSolve
 
   try {
     const solution = solve({ direction: 'minimize', objective: '__obj__', variables, constraints }, { precision: 1e-12 });
-    if (solution.status === 'infeasible') return result('infeasible', '无解：无法同时满足所有资源约束。');
+    if (solution.status === 'infeasible') {
+      const diagnosticVariables = new Map<string, Record<string, number>>();
+      for (const [id, coefficients] of variables) diagnosticVariables.set(id, { ...coefficients, __obj__: 0 });
+      const relaxations: { id: string; resource: string; direction: '产出' | '消耗'; available: boolean }[] = [];
+      for (const [resource, constraint] of Object.entries(constraints)) {
+        for (const direction of constraint.equal === undefined ? ['产出'] as const : ['产出', '消耗'] as const) {
+          const production = direction === '产出';
+          const available = [...solveFlows.values()].some((flows) => (flows[resource] ?? 0) * (production ? 1 : -1) > 0);
+          const id = `__${production ? 'deficit' : 'surplus'}__:${resource}`;
+          diagnosticVariables.set(id, { __obj__: available ? 1000 : 1, [resource]: production ? 1 : -1 });
+          relaxations.push({ id, resource, direction, available });
+        }
+      }
+      try {
+        const diagnostic = solve({ direction: 'minimize', objective: '__obj__', variables: diagnosticVariables, constraints }, { precision: 1e-12 });
+        const values = new Map(diagnostic.variables);
+        const messages = diagnostic.status === 'optimal' ? relaxations.filter(({ id }) => (values.get(id) ?? 0) > FLOAT_ZERO).map(({ resource, direction, available }) => {
+          const name = dataset.resources[resource]?.name ?? resource;
+          return available ? `${name}无法与其他约束同时满足（请检查产耗比例或放宽约束）` : `${name}缺少可${direction}该资源的转换节点`;
+        }) : [];
+        if (messages.length) return result('infeasible', messages.join('\n'));
+      } catch {
+        // The original infeasible result remains valid if diagnosis fails.
+      }
+      return result('infeasible', '无解：无法同时满足所有资源约束。');
+    }
     if (solution.status === 'unbounded') return result('unbounded', '问题无界。');
     if (solution.status !== 'optimal') return result('error', `求解器异常：${solution.status}`);
 

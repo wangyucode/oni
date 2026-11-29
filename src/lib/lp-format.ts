@@ -51,6 +51,10 @@ export function formatCalories(value: number) {
   return `${compact(value)} kcal`;
 }
 
+export function formatCount(value: number) {
+  return `${compact(value)} 个`;
+}
+
 export function formatSolvedCount(value: number, digits: 1 | 2 = 2) {
   if (Math.abs(value) < ZERO_THRESHOLD) return '0';
   if (value > 0 && value < 0.005) return '<0.01';

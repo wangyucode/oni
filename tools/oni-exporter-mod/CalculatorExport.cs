@@ -13,6 +13,7 @@ internal sealed partial class WikiExport
         public object[] critters;
         public object[] geysers;
         public object duplicant;
+        public object difficulty;
     }
 
     private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
@@ -33,7 +34,8 @@ internal sealed partial class WikiExport
             plants = Records("plant", plants, prefab => prefab.name, Plant),
             critters = Records("critter", critters, prefab => prefab.name, Critter),
             geysers = Records("geyser", Assets.GetPrefabsWithComponent<GeyserConfigurator>(), prefab => prefab.name, Geyser),
-            duplicant = Item("duplicant", Duplicant)
+            duplicant = Item("duplicant", Duplicant),
+            difficulty = Item("difficulty", Difficulty)
         };
     }
 
@@ -43,6 +45,8 @@ internal sealed partial class WikiExport
         var converter = prefab.GetComponent<ElementConverter>();
         var generator = prefab.GetComponent<EnergyGenerator>();
         var consumer = prefab.GetComponent<ElementConsumer>();
+        var toilet = prefab.GetComponent<Toilet>();
+        var flushToilet = prefab.GetComponent<FlushToilet>();
         return new
         {
             id = def.PrefabID, name = prefab.GetProperName(), dlc = Dlc(def), icon = Icon(Def.GetUISprite(def.PrefabID)),
@@ -50,6 +54,21 @@ internal sealed partial class WikiExport
             def.GeneratorBaseCapacity, exhaustHeat = def.ExhaustKilowattsWhenActive,
             selfHeat = def.SelfHeatKilowattsWhenActive, overheatTemp = def.OverheatTemperature,
             def.RequiresPowerInput, def.RequiresPowerOutput, def.InputConduitType, def.OutputConduitType,
+            toilet = toilet == null ? null : new
+            {
+                toilet.dirtUsedPerFlush, dirt = Material(SimHashes.Dirt.CreateTag()),
+                toilet.solidWastePerUse, solidWaste = Material(toilet.solidWastePerUse.elementID.CreateTag()),
+                toilet.solidWasteTemperature, toilet.gasWasteWhenFull, toilet.maxFlushes,
+                toilet.diseaseId, toilet.diseasePerFlush, toilet.diseaseOnDupePerFlush
+            },
+            flushToilet = flushToilet == null ? null : new
+            {
+                flushToilet.massConsumedPerUse, water = Material(FlushToilet.WaterTag),
+                flushToilet.massEmittedPerUse, outputElement = SimHashes.DirtyWater,
+                output = Material(SimHashes.DirtyWater.CreateTag()), flushToilet.newPeeTemperature,
+                flushToilet.diseaseId, flushToilet.diseasePerFlush, flushToilet.diseaseOnDupePerFlush,
+                flushToilet.requireOutput
+            },
             elementConverter = converter == null ? null : new
             {
                 converter.inputIsCategory,
@@ -247,9 +266,13 @@ internal sealed partial class WikiExport
     {
         var stats = TUNING.DUPLICANTSTATS.STANDARD;
         var baseline = stats.BaseStats;
+        var contaminatedLungs = Db.Get().effects.TryGet("ContaminatedLungs")
+            ?.SelfModifiers?.FirstOrDefault(m => m.AttributeId == "AirConsumptionRate");
         return new
         {
             oxygenUsedPerSecond = baseline.OXYGEN_USED_PER_SECOND,
+            contaminatedLungsAirDelta = contaminatedLungs?.Value ?? 0f,
+            contaminatedLungsIsMultiplier = contaminatedLungs?.IsMultiplier ?? false,
             oxygenToCo2Conversion = baseline.OXYGEN_TO_CO2_CONVERSION,
             minCo2ToEmit = baseline.MIN_CO2_TO_EMIT,
             caloriesBurnedPerCycle = baseline.CALORIES_BURNED_PER_CYCLE,
@@ -257,8 +280,39 @@ internal sealed partial class WikiExport
             maxCalories = baseline.MAX_CALORIES,
             bladderIncreasePerSecond = baseline.BLADDER_INCREASE_PER_SECOND,
             peePerFloorPee = stats.Secretions.PEE_PER_FLOOR_PEE,
+            floorPeeElement = SimHashes.DirtyWater,
             peePerToiletPee = stats.Secretions.PEE_PER_TOILET_PEE,
-            heatKilowatts = baseline.DUPLICANT_BASE_GENERATION_KILOWATTS
+            heatKilowatts = baseline.DUPLICANT_BASE_GENERATION_KILOWATTS,
+            bionicBaseWatts = BionicBatteryMonitor.DEFAULT_WATTS
+        };
+    }
+
+    private static object Difficulty()
+    {
+        var wattageMap = typeof(BionicBatteryMonitor)
+            .GetField("difficultyWattages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            ?.GetValue(null) as System.Collections.Generic.Dictionary<string, BionicBatteryMonitor.WattageModifier>;
+        var calorieBurn = Klei.CustomSettings.CustomGameSettingConfigs.CalorieBurn as Klei.CustomSettings.ListSettingConfig;
+        var bionicWattage = Klei.CustomSettings.CustomGameSettingConfigs.BionicWattage as Klei.CustomSettings.ListSettingConfig;
+        return new
+        {
+            calorieBurn = calorieBurn?.levels?.Select(level => new
+            {
+                level.id, level.label, level.tooltip,
+                multiplier = level.id switch
+                {
+                    "VeryHard" => 2.0f,
+                    "Hard" => 1.5f,
+                    "Easy" => 0.5f,
+                    "Disabled" => 0.0f,
+                    _ => 1.0f
+                }
+            }).ToArray(),
+            bionicWattage = bionicWattage?.levels?.Select(level => new
+            {
+                level.id, level.label, level.tooltip,
+                deltaWatts = wattageMap != null && wattageMap.TryGetValue(level.id, out var mod) ? mod.value : 0f
+            }).ToArray()
         };
     }
 }
