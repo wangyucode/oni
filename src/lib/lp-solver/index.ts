@@ -14,13 +14,26 @@ export interface LPSolverOptions { calorieBurnMultiplier?: number; bionicDeltaWa
 
 export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance, options: LPSolverOptions = {}): Record<string, number> {
   const flows = { ...nodeDef.flows };
+  let totalScale = 1;
+  let totalBonus = 0;
+  let totalTinkerScale = 1;
+  const costs: { resourceId: string; ratePerUnit: number }[] = [];
   for (const group of nodeDef.variants ?? []) {
-    const option = group.options.find(({ key }) => key === instance.variantSelections[group.key]);
+    const option = group.options.find(({ key }) => key === instance.variantSelections[group.key]) ?? group.options[0];
     for (const [resource, delta] of Object.entries(option?.deltaFlows ?? {})) {
       flows[resource] = (flows[resource] ?? 0) + delta;
-      if (Math.abs(flows[resource]) < FLOAT_ZERO) delete flows[resource];
     }
+    totalScale *= option?.growthScale ?? 1;
+    totalBonus += option?.growthBonus ?? 0;
+    totalTinkerScale *= option?.tinkerScale ?? 1;
+    if (option?.tinkerCost) costs.push(option.tinkerCost);
   }
+  for (const id of nodeDef.growthFlows ?? []) if (flows[id]) flows[id] *= totalScale * (1 + totalBonus);
+  for (const id of nodeDef.scaleOnlyFlows ?? []) if (flows[id]) flows[id] *= totalScale;
+  if (totalTinkerScale > 0) for (const cost of costs) {
+    flows[cost.resourceId] = (flows[cost.resourceId] ?? 0) + cost.ratePerUnit * totalTinkerScale;
+  }
+  for (const [id, rate] of Object.entries(flows)) if (Math.abs(rate) < FLOAT_ZERO) delete flows[id];
   if (nodeDef.category === 'duplicant') {
     if (flows[RESOURCE_CALORIES] < 0) flows[RESOURCE_CALORIES] *= options.calorieBurnMultiplier ?? 1;
     if (flows[RESOURCE_POWER] < 0) flows[RESOURCE_POWER] = Math.min(0, flows[RESOURCE_POWER] - (options.bionicDeltaWatts ?? 0));

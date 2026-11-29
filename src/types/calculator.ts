@@ -28,6 +28,10 @@ export interface CalcNodeVariantOption {
   label: string;
   /** delta flows to merge with base flows */
   deltaFlows: Record<string, number>;
+  growthScale?: number;
+  growthBonus?: number;
+  tinkerScale?: number;
+  tinkerCost?: { resourceId: string; ratePerUnit: number };
 }
 
 export interface CalcNodeDef {
@@ -39,6 +43,8 @@ export interface CalcNodeDef {
   icon?: CalcIcon;
   /** Base resource flows: positive=produce, negative=consume, unit = kind's base unit/s */
   flows: Record<string, number>;
+  growthFlows?: string[];
+  scaleOnlyFlows?: string[];
   variants?: CalcNodeVariantGroup[];
   customRate?: {
     resourceId: string;

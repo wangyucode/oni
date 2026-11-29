@@ -214,7 +214,7 @@ test('复制人与米虱木的食物平衡', () => {
   near(result.nodeValues['plant:BasicSingleHarvestPlant'].value, 15);
 });
 
-test('野生与留食材米虱木', () => {
+test('野生米虱木', () => {
   const plant = definition('plant:BasicSingleHarvestPlant');
   const wild = resolveNodeFlows(plant, instance(plant.id, { cultivation: 'wild' }));
   near(wild.Dirt ?? 0, 0);
@@ -222,10 +222,7 @@ test('野生与留食材米虱木', () => {
   const result = run([{ ...duplicant, count: 3 }, instance(plant.id, { cultivation: 'wild' }, 'solve')], { __calories__: 'zero' });
   assert.equal(result.status, 'optimal');
   assert.ok(Math.abs(result.nodeValues[plant.id].value - 60) < 1e-5);
-  const raw = resolveNodeFlows(plant, instance(plant.id, { cultivation: 'domestic_raw' }));
-  near(raw.__calories__ ?? 0, 0);
-  assert.ok(raw.BasicPlantFood > 0);
-  assert.equal(dataset.resources.BasicPlantFood.kind, 'count');
+  assert.deepEqual(plant.variants.find((group) => group.key === 'cultivation').options.map((option) => option.key), ['domestic', 'wild']);
 });
 
 test('野生氧齿蕨按四分之一速率交换气体', () => {
@@ -299,4 +296,79 @@ test('难度调整复制人食物消耗和仿生人耗电', () => {
   const bionic = { ...definition, flows: { __power__: -200 } };
   assert.equal(resolveNodeFlows(bionic, duplicant, { bionicDeltaWatts: 100 }).__power__, -300);
   assert.equal(resolveNodeFlows(bionic, duplicant, { bionicDeltaWatts: -300 }).__power__, 0);
+});
+
+const exported = JSON.parse(readFileSync(new URL('../../.cache/oni-v4-export/calculator-data.json', import.meta.url), 'utf8'));
+const sourcePlant = (id) => exported.plants.find((plant) => plant.id === id);
+const plantFlows = (id, selections = {}) => resolveNodeFlows(definition(`plant:${id}`), instance(`plant:${id}`, selections));
+
+test('多分枝产量、消耗与肥料按选择计算', () => {
+  for (const [id, partial, output, input] of [['VineMother', 12, '__calories__', 'Water'], ['ForestTree', 3, 'WoodLog', 'DirtyWater'], ['SeaTree', 4, 'SeaFairy', 'DirtyWater']]) {
+    const source = sourcePlant(id);
+    const full = plantFlows(id);
+    const reduced = plantFlows(id, { branches: String(partial), farmTinker: 'on' });
+    near(reduced[output], full[output] * partial / source.branch.maxBranchCount * 2);
+    near(reduced[input], full[input]);
+    near(reduced.Fertilizer, -exported.plantBuffs.farmTinker.massPerTinker * 1000 / exported.plantBuffs.farmTinker.effect.duration * partial);
+    const wild = plantFlows(id, { cultivation: 'wild', branches: String(partial), farmTinker: 'on' });
+    near(wild[input] ?? 0, 0);
+    near(wild[output], reduced[output] * sourcePlant('ForestTree').growing.WILD_GROWTH_RATE / sourcePlant('ForestTree').growing.GROWTH_RATE);
+  }
+});
+
+test('糖心树花蜜免疫加速，木料和肥料随分枝数变化', () => {
+  const base = plantFlows('SpaceTree');
+  const buff = { farmTinker: 'on', pollination: 'ButterflyPollinated' };
+  const nectar = plantFlows('SpaceTree', { ...buff, outputMode: 'nectar_3' });
+  near(nectar.SugarWater, base.SugarWater * 3 / 5);
+  assert.equal(nectar.Fertilizer, undefined);
+  const wood = plantFlows('SpaceTree', { ...buff, outputMode: 'wood_3' });
+  assert.equal(wood.SugarWater, undefined);
+  const source = sourcePlant('SpaceTree').spaceTree;
+  near(wood.WoodLog, 3 * source.branchWoodAmount / source.branchGrowthDuration * 1000 * 2.25);
+  near(plantFlows('SpaceTree', { ...buff, cultivation: 'wild' }).SugarWater, base.SugarWater / source.wildSpeedModifier);
+});
+
+test('特殊植物按导出数据处理替代灌溉、气体和产物', () => {
+  const tube = plantFlows('TubeWorm');
+  const brine = plantFlows('TubeWorm', { cultivation: 'domestic_brine' });
+  assert.ok(tube.MurkyBrine < 0 && !tube.Brine && brine.Brine < 0 && !brine.MurkyBrine);
+  assert.ok(tube.Sulfur < 0 && brine.Sulfur < 0);
+  const wildTube = plantFlows('TubeWorm', { cultivation: 'wild' });
+  assert.equal(wildTube.Sulfur, undefined); assert.equal(wildTube.MurkyBrine, undefined);
+  for (const id of ['SaltPlant', 'BlueGrass', 'Dinofern']) {
+    const c = sourcePlant(id).elementConsumer;
+    near(plantFlows(id)[c.elementToConsume], -c.consumptionRate * 1000);
+    near(plantFlows(id, { cultivation: 'wild' })[c.elementToConsume], -c.wildConsumptionRate * 1000);
+  }
+  const trap = sourcePlant('CritterTrapPlant').critterTrap;
+  near(plantFlows('CritterTrapPlant', { cultivation: 'wild', farmTinker: 'on' })[trap.outputElement], trap.gasOutputRate * 1000);
+  for (const id of ['Oxyfern', 'OxyCoral']) {
+    const p = sourcePlant(id); const oxygen = p.oxyfern ?? p.oxyCoral;
+    const domestic = plantFlows(id); const wild = plantFlows(id, { cultivation: 'wild' });
+    near(wild[oxygen.outputElement], domestic[oxygen.outputElement] * oxygen.wildMultiplier);
+    for (const input of [...(p.irrigation?.consumedElements ?? []), ...(p.fertilization ?? [])]) assert.equal(wild[input.tag], undefined);
+    assert.ok(!definition(`plant:${id}`).variants.some((group) => ['farmTinker', 'pollination'].includes(group.key)));
+  }
+  const sap = sourcePlant('SapTree').sapTree;
+  near(plantFlows('SapTree').__calories__, -1000 / 600);
+  near(plantFlows('SapTree')[sap.outputElement], 1000 * sap.kcalorieToKGConversionRatio * 1000 / 600);
+  assert.equal(definition('plant:SapTree').variants, undefined);
+  assert.equal(definition('plant:ColdBreather'), undefined);
+});
+
+test('授粉、农民呵护和野生倍率叠加，水生不授粉且玉米强制授粉', () => {
+  const id = 'MushroomPlant';
+  const base = plantFlows(id).__calories__;
+  const wild = plantFlows(id, { cultivation: 'wild', farmTinker: 'on', pollination: 'ButterflyPollinated' });
+  const p = sourcePlant(id);
+  const tinker = exported.plantBuffs.farmTinker.effect.modifiers.find((m) => m.AttributeId === 'MaturityDelta').Value;
+  const pollination = exported.plantBuffs.pollination.find((e) => e.Id === 'ButterflyPollinated').modifiers.find((m) => m.AttributeId === 'MaturityDelta').Value;
+  near(wild.__calories__, base * p.growing.WILD_GROWTH_RATE / p.growing.GROWTH_RATE * (1 + tinker + pollination));
+  for (const aquatic of ['SeaTree', 'TubeWorm']) assert.ok(!definition(`plant:${aquatic}`).variants.some((group) => group.key === 'pollination'));
+  const corn = definition('plant:GardenFoodPlant');
+  const choices = corn.variants.find((group) => group.key === 'pollination').options;
+  assert.equal(choices[0].key, 'ButterflyPollinated');
+  assert.ok(!choices.some((option) => option.key === 'none'));
+  near(plantFlows('GardenFoodPlant').__calories__, corn.flows.__calories__ * (1 + pollination));
 });

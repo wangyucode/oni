@@ -35,7 +35,9 @@ if (!mod) {
   db.mods.push(mod);
 }
 mod.staticID = staticID;
+mod.crash_count = 0;
 mod.enabledForDlc = [...new Set([...(mod.enabledForDlc ?? []), '', 'EXPANSION1_ID'])];
+db.mod_load_in_progress = false;
 
 const destination = join(modsDir, 'Local', id);
 mkdirSync(destination, { recursive: true });
@@ -50,3 +52,25 @@ writeJson(join(destination, 'export_config.json'), { outputDir });
 writeJson(dbPath, db);
 console.log('Installed ' + destination);
 JS
+
+if [[ "${1:-}" == "--export" ]]; then
+  manifest="$repo/.cache/oni-v4-export/export-manifest.json"
+  before=$(stat -f %m "$manifest" 2>/dev/null || echo 0)
+  touch "$mods/Local/OniWikiExporter/auto_export.flag"
+  open "steam://rungameid/457140"
+  echo "Launched ONI via Steam for auto-export..."
+  for _ in $(seq 1 120); do
+    after=$(stat -f %m "$manifest" 2>/dev/null || echo 0)
+    if [[ "$after" != "$before" ]]; then
+      echo "Export completed: $manifest"
+      for _ in $(seq 1 20); do
+        pgrep -x "Oxygen Not Included" >/dev/null 2>&1 || exit 0
+        sleep 1
+      done
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for ONI export" >&2
+  exit 1
+fi

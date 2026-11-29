@@ -14,6 +14,7 @@ internal sealed partial class WikiExport
         public object[] geysers;
         public object duplicant;
         public object difficulty;
+        public object plantBuffs;
     }
 
     private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
@@ -35,7 +36,8 @@ internal sealed partial class WikiExport
             critters = Records("critter", critters, prefab => prefab.name, Critter),
             geysers = Records("geyser", Assets.GetPrefabsWithComponent<GeyserConfigurator>(), prefab => prefab.name, Geyser),
             duplicant = Item("duplicant", Duplicant),
-            difficulty = Item("difficulty", Difficulty)
+            difficulty = Item("difficulty", Difficulty),
+            plantBuffs = Item("plantBuffs", PlantBuffs)
         };
     }
 
@@ -137,9 +139,43 @@ internal sealed partial class WikiExport
         var seed = prefab.GetComponent<SeedProducer>();
         var irrigation = prefab.GetDef<IrrigationMonitor.Def>();
         var fertilization = prefab.GetDef<FertilizationMonitor.Def>();
+        var consumer = prefab.GetComponent<ElementConsumer>();
+        var trap = prefab.GetComponent<CritterTrapPlant>();
+        var oxyCoral = prefab.GetDef<OxyCoral.Def>();
+        var oxyfern = prefab.GetComponent<Oxyfern>();
+        var sapTree = prefab.GetDef<SapTree.Def>();
+        var spaceTree = prefab.GetDef<SpaceTreePlant.Def>();
+        var branchGrower = prefab.GetDef<PlantBranchGrower.Def>();
+        var vineMother = prefab.GetDef<VineMother.Def>();
+        var seaTreeRoot = prefab.GetDef<SeaTreeRoot.Def>();
+
+        string branchPrefabName = branchGrower?.BRANCH_PREFAB_NAME
+            ?? vineMother?.BRANCH_PREFAB_NAME
+            ?? seaTreeRoot?.BRANCH_PREFAB_NAME
+            ?? (spaceTree != null ? SpaceTreeBranchConfig.ID : null);
+        int maxBranchCount = branchGrower != null ? branchGrower.MAX_BRANCH_COUNT
+            : vineMother != null ? VineMotherConfig.MAX_BRANCH_NETWORK_COUNT * 2
+            : seaTreeRoot != null ? seaTreeRoot.MAX_BRANCH_COUNT
+            : spaceTree != null ? SpaceTreeConfig.MAX_BRANCH_NUMBER : 0;
+        var branchPrefab = string.IsNullOrEmpty(branchPrefabName) ? null : Assets.TryGetPrefab(branchPrefabName);
+        var branchCrop = branchPrefab?.GetComponent<Crop>();
+
+        float? domesticGasRate = consumer == null ? (float?)null
+            : id.PrefabTag.Name == BlueGrassConfig.ID ? BlueGrassConfig.CO2_RATE
+            : id.PrefabTag.Name == DinofernConfig.ID ? DinofernConfig.CHLORINE_CONSUMPTION_RATE
+            : id.PrefabTag.Name == OxyfernConfig.ID ? OxyfernConfig.CO2_RATE
+            : id.PrefabTag.Name == SaltPlantConfig.ID ? SaltPlantConfig.CHLORINE_CONSUMPTION_RATE
+            : consumer.consumptionRate;
+        bool wildGasScales = id.PrefabTag.Name == BlueGrassConfig.ID
+            || id.PrefabTag.Name == DinofernConfig.ID
+            || id.PrefabTag.Name == OxyfernConfig.ID;
+
         return new
         {
             id = id.PrefabTag.Name, name = prefab.GetProperName(), dlc = Dlc(id), icon = Icon(Def.GetUISprite(prefab)),
+            canTinker = prefab.GetComponent<Tinkerable>() != null,
+            requiresPollination = prefab.GetDef<PollinationMonitor.Def>() != null,
+            isAquatic = id.HasTag(GameTags.PlantIsAquatic),
             crop = crop == null ? null : new
             {
                 crop.cropVal.cropDuration, crop.cropVal.renewable,
@@ -159,7 +195,72 @@ internal sealed partial class WikiExport
                 wrongIrrigationTestTag = irrigation.wrongIrrigationTestTag.Name,
                 consumedElements = PlantInputs(irrigation.consumedElements)
             },
-            fertilization = fertilization == null ? null : PlantInputs(fertilization.consumedElements)
+            fertilization = fertilization == null ? null : PlantInputs(fertilization.consumedElements),
+            elementConsumer = consumer == null ? null : new
+            {
+                consumer.elementToConsume,
+                consumptionRate = domesticGasRate.Value,
+                wildConsumptionRate = wildGasScales ? domesticGasRate.Value * 0.25f : domesticGasRate.Value,
+                item = Material(consumer.elementToConsume.CreateTag())
+            },
+            critterTrap = trap == null ? null : new
+            {
+                trap.outputElement,
+                trap.gasOutputRate,
+                item = Material(trap.outputElement.CreateTag())
+            },
+            oxyCoral = oxyCoral == null ? null : new
+            {
+                oxygenProductionRate = oxyCoral.OxygenProductionRate,
+                minLuxRequired = oxyCoral.MinLuxRequired,
+                wildMultiplier = 0.25f,
+                outputElement = SimHashes.Oxygen,
+                item = Material(SimHashes.Oxygen.CreateTag())
+            },
+            oxyfern = oxyfern == null ? null : new
+            {
+                co2Rate = OxyfernConfig.CO2_RATE,
+                oxygenRate = OxyfernConfig.OXYGEN_RATE,
+                wildMultiplier = 0.25f,
+                outputElement = SimHashes.Oxygen,
+                item = Material(SimHashes.Oxygen.CreateTag())
+            },
+            sapTree = sapTree == null ? null : new
+            {
+                sapTree.massEatRate,
+                sapTree.kcalorieToKGConversionRatio,
+                sapTree.oozeRate,
+                outputElement = SimHashes.Resin,
+                item = Material(SimHashes.Resin.CreateTag())
+            },
+            spaceTree = spaceTree == null ? null : new
+            {
+                optimalAmountOfBranches = spaceTree.OptimalAmountOfBranches,
+                optimalProductionDuration = spaceTree.OptimalProductionDuration,
+                wildSpeedModifier = SpaceTreePlant.WILD_PLANTED_SUGAR_WATER_PRODUCTION_SPEED_MODIFIER,
+                optimalLux = SpaceTreeConfig.OPTIMAL_LUX,
+                sugarWaterCapacity = SpaceTreeConfig.SUGAR_WATER_CAPACITY,
+                productElement = spaceTree.productElement.id,
+                productItem = Material(spaceTree.productElement.tag),
+                branchWoodAmount = SpaceTreeBranchConfig.WOOD_AMOUNT,
+                branchGrowthDuration = SpaceTreeBranchConfig.GROWTH_DURATION,
+                woodItem = Material(SimHashes.WoodLog.CreateTag())
+            },
+            branch = branchPrefab == null ? null : new
+            {
+                prefabId = branchPrefabName,
+                maxBranchCount,
+                canTinker = branchPrefab.GetComponent<Tinkerable>() != null,
+                crop = branchCrop == null ? null : new
+                {
+                    branchCrop.cropVal.cropDuration,
+                    branchCrop.cropVal.renewable,
+                    products = branchCrop.cropVal.products?.Select(product => new
+                    {
+                        product.cropId, product.quantity, item = Material(product.cropId.ToTag(), product.quantity)
+                    }).ToArray()
+                }
+            }
         };
     }
 
@@ -313,6 +414,45 @@ internal sealed partial class WikiExport
                 level.id, level.label, level.tooltip,
                 deltaWatts = wattageMap != null && wattageMap.TryGetValue(level.id, out var mod) ? mod.value : 0f
             }).ToArray()
+        };
+    }
+
+    private static object ExportEffect(string id)
+    {
+        var effect = Db.Get().effects.TryGet(id);
+        if (effect == null) return null;
+        return new
+        {
+            effect.Id,
+            effect.Name,
+            effect.duration,
+            modifiers = effect.SelfModifiers?.Select(m => new
+            {
+                m.AttributeId,
+                m.Value,
+                m.IsMultiplier
+            }).ToArray()
+        };
+    }
+
+    private object PlantBuffs()
+    {
+        return new
+        {
+            farmTinker = new
+            {
+                effect = ExportEffect("FarmTinker"),
+                materialTag = FarmStationConfig.MATERIAL_FOR_TINKER.Name,
+                material = Material(FarmStationConfig.MATERIAL_FOR_TINKER),
+                massPerTinker = FarmStationConfig.MASS_PER_TINKER,
+                durationPerBotanistLevel = 0.1f
+            },
+            pollination = new[]
+            {
+                ExportEffect("DivergentCropTended"),
+                ExportEffect("ButterflyPollinated"),
+                ExportEffect("DivergentCropTendedWorm")
+            }.Where(e => e != null).ToArray()
         };
     }
 }

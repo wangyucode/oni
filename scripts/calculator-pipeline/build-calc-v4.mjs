@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readExport = (file) => JSON.parse(readFileSync(resolve(root, '.cache/oni-v4-export', file), 'utf8'));
-const { buildings, duplicant, plants, critters, difficulty } = readExport('calculator-data.json');
+const { buildings, duplicant, plants, critters, difficulty, plantBuffs } = readExport('calculator-data.json');
 const { elements, entries } = readExport('codex-export.json');
 const codexEntries = new Map(entries.map((entry) => [entry.id.toUpperCase(), entry]));
 const elementMap = new Map(elements.map((element) => [element.id, element]));
@@ -181,47 +181,119 @@ function difference(target, base) {
 }
 
 categoryIcons.plant = { 植物: resolveIcon(codexEntries.get('PLANTS')?.icon) };
+const defaultGrowing = plants.find((plant) => plant.growing?.GROWTH_RATE && plant.growing?.WILD_GROWTH_RATE).growing;
+const defaultWildScale = defaultGrowing.WILD_GROWTH_RATE / defaultGrowing.GROWTH_RATE;
+const maturityBonus = (effect) => effect.modifiers.find((m) => m.AttributeId === 'MaturityDelta' && m.IsMultiplier)?.Value ?? 0;
 for (const plant of plants) {
-  // VineMother's panels describe variable harvest ranges, not a fixed production rate.
-  if (plant.id === 'VineMother') continue;
+  if (plant.id === 'ColdBreather') continue;
   const flows = {};
   const inputs = {};
-  const raw = {};
-  for (const input of [...(plant.irrigation?.consumedElements ?? []), ...(plant.fertilization ?? [])]) {
+  const growthFlows = [];
+  const scaleOnlyFlows = [];
+  const variants = [];
+  const irrigation = plant.irrigation?.consumedElements ?? [];
+  for (const input of [...(plant.id === 'TubeWorm' ? irrigation.slice(0, 1) : irrigation), ...(plant.fertilization ?? [])]) {
     registerResource(input.tag, input.item);
     addFlow(inputs, input.tag, -input.massConsumptionRate * 1000);
   }
-  if (plant.crop?.products?.length && plant.crop.cropDuration > 0) {
-    Object.assign(flows, inputs);
-    for (const product of plant.crop.products) {
+  Object.assign(flows, inputs);
+  const crop = plant.branch?.crop ?? plant.crop;
+  const hasCrop = crop?.cropDuration > 0 && crop.products?.length;
+  if (plant.sapTree) {
+    const sap = plant.sapTree;
+    registerResource(sap.outputElement, sap.item);
+    flows.__calories__ = -1000 / 600;
+    flows[sap.outputElement] = 1000 * sap.kcalorieToKGConversionRatio * 1000 / 600;
+  } else if (plant.spaceTree) {
+    const tree = plant.spaceTree;
+    registerResource(tree.productElement, tree.productItem);
+    registerResource('WoodLog', tree.woodItem);
+    const nectar = tree.sugarWaterCapacity / tree.optimalProductionDuration * 1000;
+    const wood = tree.optimalAmountOfBranches * tree.branchWoodAmount / tree.branchGrowthDuration * 1000;
+    flows[tree.productElement] = nectar;
+    scaleOnlyFlows.push(tree.productElement);
+    growthFlows.push('WoodLog');
+    const full = tree.optimalAmountOfBranches;
+    const partial = full - 2;
+    variants.push({ key: 'outputMode', label: '产出模式', options: [
+      { key: 'nectar_5', label: `产花蜜(${full}枝满光)`, deltaFlows: {}, growthScale: 1, tinkerScale: 0 },
+      { key: 'nectar_3', label: `产花蜜(${partial}枝满光)`, deltaFlows: {}, growthScale: partial / full, tinkerScale: 0 },
+      ...[full, partial].map((n) => ({ key: `wood_${n}`, label: `砍木料(${n}枝)`, deltaFlows: { [tree.productElement]: -nectar, WoodLog: wood }, growthScale: n / full, tinkerScale: n })),
+    ] });
+  } else if (hasCrop) {
+    for (const product of crop.products) {
       registerResource(product.cropId, product.item, 'count');
       const resource = resources[product.cropId];
-      const rate = product.quantity / plant.crop.cropDuration;
-      if (resource.caloriesPerUnit) {
-        addFlow(flows, '__calories__', rate * resource.caloriesPerUnit);
-        addFlow(raw, '__calories__', -rate * resource.caloriesPerUnit);
-        addFlow(raw, product.cropId, rate * (resource.kind === 'mass' ? 1000 : 1));
-      } else addFlow(flows, product.cropId, rate * (resource.kind === 'mass' ? 1000 : 1));
+      const rate = product.quantity / crop.cropDuration * (plant.branch?.maxBranchCount ?? 1);
+      const id = resource.caloriesPerUnit ? '__calories__' : product.cropId;
+      addFlow(flows, id, rate * (resource.caloriesPerUnit ?? (resource.kind === 'mass' ? 1000 : 1)));
+      if (!growthFlows.includes(id)) growthFlows.push(id);
     }
-  } else {
+  } else if (!plant.oxyfern && !plant.oxyCoral) {
     const entry = codexEntries.get(plant.id.toUpperCase());
     const panel = widgets(entry?.contentContainers, 'CodexConversionPanel').find((p) => p.fabricator?.id === plant.id && p.to?.some(({ continuous, item }) => continuous && item?.amount > 0));
     if (panel) Object.assign(flows, panelFlows(panel));
   }
+  if (plant.elementConsumer) {
+    const consumer = plant.elementConsumer;
+    registerResource(consumer.elementToConsume, consumer.item);
+    addFlow(flows, consumer.elementToConsume, -consumer.consumptionRate * 1000);
+  }
+  if (plant.critterTrap) {
+    registerResource(plant.critterTrap.outputElement, plant.critterTrap.item);
+    addFlow(flows, plant.critterTrap.outputElement, plant.critterTrap.gasOutputRate * 1000);
+  }
+  const oxygen = plant.oxyfern ?? plant.oxyCoral;
+  if (oxygen) {
+    registerResource(oxygen.outputElement, oxygen.item);
+    addFlow(flows, oxygen.outputElement, (oxygen.oxygenRate ?? oxygen.oxygenProductionRate) * 1000);
+  }
   if (!Object.values(flows).some((rate) => rate > 0)) continue;
-  const variants = [];
-  if (plant.irrigation || plant.fertilization || plant.growing) {
+  if (!plant.sapTree && (plant.irrigation || plant.fertilization || plant.growing || plant.branch || oxygen || plant.elementConsumer)) {
     const wild = {};
     for (const [id, rate] of Object.entries(inputs)) addFlow(wild, id, -rate);
-    for (const [id, rate] of Object.entries(flows)) if (rate > 0 || (rate < 0 && !(id in inputs))) addFlow(wild, id, -rate * 0.75);
-    const options = [
-      { key: 'domestic', label: '人工种植', deltaFlows: {} },
-      { key: 'wild', label: '野生种植', deltaFlows: wild },
-    ];
-    if (Object.keys(raw).length) options.push({ key: 'domestic_raw', label: '人工(留食材)', deltaFlows: raw });
-    variants.push({ key: 'cultivation', label: '种植方式', options });
+    if (plant.elementConsumer) {
+      const c = plant.elementConsumer;
+      addFlow(wild, c.elementToConsume, (c.consumptionRate - c.wildConsumptionRate) * 1000);
+    }
+    if (oxygen) addFlow(wild, oxygen.outputElement, -flows[oxygen.outputElement] * (1 - oxygen.wildMultiplier));
+    // Plants represented by a codex conversion panel retain their previous wild scaling.
+    if (!hasCrop && !oxygen && !plant.spaceTree) for (const [id, rate] of Object.entries(flows)) {
+      if (!(id in inputs) && id !== plant.elementConsumer?.elementToConsume) addFlow(wild, id, -rate * (1 - (plant.growing?.WILD_GROWTH_RATE / plant.growing?.GROWTH_RATE || defaultWildScale)));
+    }
+    const wildScale = plant.spaceTree ? 1 / plant.spaceTree.wildSpeedModifier : (plant.growing?.WILD_GROWTH_RATE / plant.growing?.GROWTH_RATE || defaultWildScale);
+    const options = [{ key: 'domestic', label: plant.id === 'TubeWorm' ? '人工(浑浊浓盐水)' : '人工种植', deltaFlows: {} }];
+    if (plant.id === 'TubeWorm') {
+      const [first, second] = irrigation;
+      registerResource(second.tag, second.item);
+      options.push({ key: 'domestic_brine', label: '人工(浓盐水)', deltaFlows: { [first.tag]: first.massConsumptionRate * 1000, [second.tag]: -second.massConsumptionRate * 1000 } });
+    }
+    options.push({ key: 'wild', label: '野生种植', deltaFlows: wild, growthScale: wildScale });
+    variants.unshift({ key: 'cultivation', label: '种植方式', options });
   }
-  nodes.push({ id: `plant:${plant.id}`, category: 'plant', subCategory: '植物', name: cleanName(plant.name), dlc: plant.dlc?.requiredDlcIds ?? [], icon: resolveIcon(plant.icon), flows, variants: variants.length ? variants : undefined });
+  if (plant.branch && !plant.spaceTree) {
+    const full = plant.branch.maxBranchCount;
+    const counts = plant.id === 'ForestTree' ? Array.from({ length: full }, (_, i) => full - i) : [full, full / 2, full / 4];
+    const unit = plant.id === 'ForestTree' ? '枝' : '节';
+    variants.push({ key: 'branches', label: '有效分枝数', options: counts.map((n) => ({ key: String(n), label: `${n}${unit}${n === full ? '(满)' : ''}`, deltaFlows: {}, growthScale: n / full, tinkerScale: n })) });
+  }
+  if (hasCrop && (plant.branch ? plant.branch.canTinker : plant.canTinker)) {
+    const tinker = plantBuffs.farmTinker;
+    const bonus = maturityBonus(tinker.effect);
+    registerResource(tinker.materialTag, tinker.material);
+    variants.push({ key: 'farmTinker', label: cleanName(tinker.effect.Name), options: [
+      { key: 'off', label: '不施肥', deltaFlows: {} },
+      { key: 'on', label: `施肥(+${bonus * 100}%)`, deltaFlows: {}, growthBonus: bonus, tinkerCost: { resourceId: tinker.materialTag, ratePerUnit: -tinker.massPerTinker * 1000 / tinker.effect.duration } },
+    ] });
+  }
+  if (hasCrop && !plant.isAquatic) {
+    const effects = [...plantBuffs.pollination];
+    if (plant.requiresPollination) effects.sort((a, b) => Number(b.Id === 'ButterflyPollinated') - Number(a.Id === 'ButterflyPollinated'));
+    const options = effects.map((effect) => ({ key: effect.Id, label: `${cleanName(effect.Name).replace(/^授粉[：:]/, '')}(+${maturityBonus(effect) * 100}%)`, deltaFlows: {}, growthBonus: maturityBonus(effect) }));
+    if (!plant.requiresPollination) options.unshift({ key: 'none', label: '无', deltaFlows: {} });
+    variants.push({ key: 'pollination', label: '照料/授粉', options });
+  }
+  nodes.push({ id: `plant:${plant.id}`, category: 'plant', subCategory: '植物', name: cleanName(plant.name), dlc: plant.dlc?.requiredDlcIds ?? [], icon: resolveIcon(plant.icon), flows, growthFlows: growthFlows.length ? growthFlows : undefined, scaleOnlyFlows: scaleOnlyFlows.length ? scaleOnlyFlows : undefined, variants: variants.length ? variants : undefined });
 }
 
 const speciesByCritter = new Map();

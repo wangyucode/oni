@@ -10,6 +10,8 @@ using UnityEngine;
 public sealed class ExporterMod : KMod.UserMod2
 {
     internal static string OutputDir { get; private set; }
+    private static bool autoExport;
+    private static bool autoLoadTriggered;
     private static bool menuChecked;
     private static bool buildingMenuCache;
     private static int exportedCoverage = -1;
@@ -24,6 +26,12 @@ public sealed class ExporterMod : KMod.UserMod2
                 File.ReadAllText(Path.Combine(path, "export_config.json")));
             OutputDir = config["outputDir"];
             if (!Path.IsPathRooted(OutputDir)) throw new InvalidDataException("outputDir must be absolute");
+            var flagPath = Path.Combine(path, "auto_export.flag");
+            if (Environment.GetEnvironmentVariable("ONI_AUTO_EXPORT") == "1" || File.Exists(flagPath))
+            {
+                autoExport = true;
+                try { if (File.Exists(flagPath)) File.Delete(flagPath); } catch { }
+            }
             base.OnLoad(harmony);
         }
         catch (Exception error)
@@ -46,6 +54,21 @@ public sealed class ExporterMod : KMod.UserMod2
                 Tutorial.Instance == null)
             {
                 Debug.Log("[ONI Wiki Exporter] Codex needs a live colony. Export will run when a save opens.");
+                if (autoExport && !autoLoadTriggered)
+                {
+                    autoLoadTriggered = true;
+                    var latest = SaveLoader.GetLatestSaveForCurrentDLC();
+                    if (!string.IsNullOrEmpty(latest))
+                    {
+                        Debug.Log("[ONI Wiki Exporter] ONI_AUTO_EXPORT=1: auto-loading " + latest);
+                        SaveLoader.SetActiveSaveFilePath(latest);
+                        LoadingOverlay.Load(SaveLoader.LoadScene);
+                    }
+                    else
+                    {
+                        Debug.LogWarning("[ONI Wiki Exporter] ONI_AUTO_EXPORT=1: no save file found to auto-load.");
+                    }
+                }
                 yield break;
             }
 
@@ -115,6 +138,11 @@ public sealed class ExporterMod : KMod.UserMod2
             if (coverage <= exportedCoverage) return;
             new WikiExport(OutputDir).Run(source);
             exportedCoverage = coverage;
+            if (autoExport)
+            {
+                Debug.Log("[ONI Wiki Exporter] ONI_AUTO_EXPORT=1: export complete, quitting game.");
+                App.Quit();
+            }
         }
         catch (Exception error)
         {
