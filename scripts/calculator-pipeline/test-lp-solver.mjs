@@ -429,3 +429,80 @@ test('哈奇蛋可经敲蛋桌和电动烤炉制成煎蛋卷', () => {
   assert.ok(result.nodeValues[cracker.id].value > 0 && result.nodeValues[cooker.id].value > 0);
   near(result.netFlows.RawEgg, 0);
 });
+
+test('养殖方式保留续种产物，只缩放代谢与净余', () => {
+  const hatch = definition('critter:Hatch');
+  const diet = hatch.variants.find((v) => v.key === 'diet').options.find((o) => (resolveNodeFlows(hatch, instance(hatch.id, { diet: o.key })).SandStone ?? 0) < 0);
+  const get = (mode, output) => resolveNodeFlows(hatch, instance(hatch.id, { diet: diet.key, ranchMode: mode, ranchOutput: output }));
+  const tame = get('tame', 'egg');
+  near(tame.HatchEgg * 95 * 600, 14);
+  for (const [mode, ratio] of [['glum', 0.2], ['wild', 0.25]]) {
+    const egg = get(mode, 'egg'), meat = get(mode, 'meat');
+    near(egg.SandStone / tame.SandStone, ratio);
+    near(egg.HatchEgg ?? 0, 0);
+    near(egg.Meat, tame.Meat);
+    near(egg.EggShell, tame.EggShell);
+    near(meat.Meat, egg.Meat);
+    near(meat.EggShell, egg.EggShell);
+  }
+  const meat = get('tame', 'meat');
+  near(meat.Meat * 95 * 600, 30);
+  near(meat.EggShell * 95 * 600, 15000);
+});
+
+test('剪毛方式和指定食谱交叉缩放', () => {
+  for (const [id, output, glum, wild] of [['Drecko', 'BasicFabric', 1, 0.25], ['DreckoPlastic', 'Polypropylene', 1, 0.25], ['WoodDeer', 'WoodLog', 0.2, 0.0625], ['IceBelly', 'IceBellyFur', 0.2, 0.0625], ['SeaTurtle', 'Cuprite', 0.2, 0.0625]]) {
+    const critter = definition(`critter:${id}`);
+    const shearId = critter.shearFlows[0];
+    const get = (mode) => resolveNodeFlows(critter, instance(critter.id, { ranchMode: mode }))[shearId] ?? 0;
+    assert.ok(get('tame') > 0, `${id} ${output}`);
+    near(get('glum') / get('tame'), glum);
+    near(get('wild') / get('tame'), wild);
+    near(resolveNodeFlows(critter, instance(critter.id, { shear: 'no' }))[shearId] ?? 0, 0);
+  }
+  for (const [id, food] of [['GoldBelly', 'FriesCarrot'], ['GlassDeer', 'Katairite']]) {
+    const critter = definition(`critter:${id}`), options = critter.variants.find((v) => v.key === 'diet').options;
+    const eligible = options.find((o) => (resolveNodeFlows(critter, instance(critter.id, { diet: o.key }))[food] ?? 0) < 0);
+    const other = options.find((o) => o.key !== eligible.key);
+    assert.ok(resolveNodeFlows(critter, instance(critter.id, { diet: eligible.key }))[critter.shearFlows[0]] > 0);
+    near(resolveNodeFlows(critter, instance(critter.id, { diet: other.key }))[critter.shearFlows[0]] ?? 0, 0);
+  }
+});
+
+test('蜕壳、粘蛋白及海马卵浆遵循养殖方式', () => {
+  for (const id of ['CrabWood', 'Snail', 'SnailIron']) {
+    const critter = definition(`critter:${id}`), shell = critter.happyFlows[0];
+    const get = (mode) => resolveNodeFlows(critter, instance(critter.id, { ranchMode: mode }));
+    near(get('tame')[shell] - (get('wild')[shell] ?? 0), (id === 'CrabWood' ? 100 : 10) * 1000 / 600);
+    near(get('glum')[shell] ?? 0, get('wild')[shell] ?? 0);
+    if (id !== 'CrabWood') for (const mode of ['tame', 'glum', 'wild']) near(get(mode).Mucus, 50);
+  }
+  const horse = definition('critter:SeaHorse');
+  for (const mode of ['tame', 'glum', 'wild']) {
+    const milk = resolveNodeFlows(horse, instance(horse.id, { ranchMode: mode, ranchOutput: 'milk' })).FishMilk ?? 0;
+    if (mode === 'tame') assert.ok(milk > 0); else near(milk, 0);
+  }
+});
+
+test('海牛和鱿鱼按导出效果及容量产奶', () => {
+  const exported = JSON.parse(readFileSync(new URL('../../.cache/oni-v4-export/calculator-data.json', import.meta.url), 'utf8'));
+  for (const id of ['Moo', 'DieselMoo', 'Squid']) {
+    const critter = definition(`critter:${id}`), milk = exported.critters.find((c) => c.id === id).milkProduction;
+    const delta = milk.effect.modifiers.find((m) => m.AttributeId === 'MilkProductionDelta').Value + milk.baseDelta;
+    const expected = milk.Capacity * delta / 100 * Math.min(1, -milk.calorieDelta * 600 / milk.effectCaloriesPerCycle) * 1000;
+    for (const [mode, scale] of [['tame', 1], ['glum', 0.2], ['wild', 0.25]]) {
+      const flows = resolveNodeFlows(critter, instance(critter.id, { ranchMode: mode }));
+      near(flows[milk.element], expected * scale);
+    }
+  }
+});
+
+test('抛壳蟹与木壳蟹续种和余蛋均计入幼体蜕壳', () => {
+  for (const [id, shell, death, baby] of [['Crab', 'CrabShell', 60, 30], ['CrabWood', 'CrabWoodShell', 500, 50]]) {
+    const critter = definition(`critter:${id}`);
+    const flows = (mode, output) => resolveNodeFlows(critter, instance(critter.id, { ranchMode: mode, ranchOutput: output }));
+    near(flows('wild', 'egg')[shell] * 95 * 600, (death + baby) * 1000);
+    const tameEgg = flows('tame', 'egg'), tameMeat = flows('tame', 'meat');
+    near((tameMeat[shell] - tameEgg[shell]) * 95 * 600, 14 * (death + baby) * 1000);
+  }
+});

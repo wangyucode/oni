@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readExport = (file) => JSON.parse(readFileSync(resolve(root, '.cache/oni-v4-export', file), 'utf8'));
-const { buildings, complexRecipes, foods, duplicant, plants, critters, difficulty, plantBuffs } = readExport('calculator-data.json');
+const { buildings, complexRecipes, foods, duplicant, plants, critters, difficulty, plantBuffs, critterMechanics } = readExport('calculator-data.json');
 const foodMap = new Map(foods.map((food) => [food.id, food]));
 const { elements, entries } = readExport('codex-export.json');
 const codexEntries = new Map(entries.map((entry) => [entry.id.toUpperCase(), entry]));
@@ -350,6 +350,13 @@ for (const entry of entries.filter((e) => e.parentId === 'CREATURES' && e.id.end
   for (const subEntry of entry.subEntries ?? []) speciesByCritter.set(subEntry.id, { entry, subEntry });
 }
 categoryIcons.critter = {};
+const critterById = new Map(critters.map((c) => [c.id, c]));
+const modifier = (effects, id) => effects.find((m) => m.AttributeId === id)?.Value ?? 0;
+const tameHappy = modifier(critterMechanics.tameEffect, 'Happiness') + modifier(critterMechanics.ranchedEffect.modifiers, 'Happiness');
+const tameFertilityMult = 1 + tameHappy * critterMechanics.reproductionHappinessMultiplier;
+const glumMetabolismScale = (100 + modifier(critterMechanics.glumTameEffect, 'Metabolism')) / 100;
+const wildMetabolismScale = (100 + modifier(critterMechanics.wildEffect, 'Metabolism')) / 100;
+const wildScaleGrowthScale = 1 + modifier(critterMechanics.wildEffect, 'ScaleGrowthDelta');
 for (const critter of critters) {
   if (/(?:Baby|Egg)$/i.test(critter.id) || critter.incubation != null) continue;
   const match = speciesByCritter.get(critter.id);
@@ -359,53 +366,77 @@ for (const critter of critters) {
   const diets = [];
   const seen = new Set();
   for (const panel of panels.filter((p) => p.fabricator?.id === critter.id && p.from?.length)) {
-    const flows = panelFlows(panel);
-    const key = JSON.stringify(Object.entries(flows).sort(([a], [b]) => a.localeCompare(b)));
-    if (!Object.keys(flows).length || seen.has(key)) continue;
+    const dietFlows = panelFlows(panel);
+    const key = JSON.stringify(Object.entries(dietFlows).sort(([a], [b]) => a.localeCompare(b)));
+    if (!Object.keys(dietFlows).length || seen.has(key)) continue;
     seen.add(key);
-    diets.push({ label: cleanName(panel.title), flows });
+    diets.push({ label: cleanName(panel.title), flows: dietFlows });
   }
-  const choices = diets;
-  const flows = { ...(choices[0]?.flows ?? {}) };
-  const variants = [];
-  if (choices.length > 1) variants.push({ key: 'diet', label: '食谱', options: choices.map((diet, index) => ({ key: `diet_${index}`, label: diet.label, deltaFlows: difference(diet.flows, choices[0].flows) })) });
+  const flows = { ...(diets[0]?.flows ?? {}) };
+  const fixedFlows = {};
+  const metabolismFlows = [...new Set(diets.flatMap((diet) => Object.keys(diet.flows)))];
+  const shearFlows = [], happyFlows = [], variants = [];
+  const addFixed = (id, rate) => { addFlow(flows, id, rate); addFlow(fixedFlows, id, rate); };
   if (critter.milkProduction) {
-    const panel = panels.find((p) => p.fabricator?.id === 'MilkingStation' && p.to?.some(({ item }) => item?.id === critter.milkProduction.element));
-    if (panel) for (const [id, rate] of Object.entries(panelFlows(panel))) if (rate > 0) addFlow(flows, id, rate);
+    const milk = critter.milkProduction;
+    const delta = milk.effect?.modifiers?.filter((m) => m.AttributeId === 'MilkProductionDelta' && !m.IsMultiplier).reduce((sum, m) => sum + m.Value, milk.baseDelta ?? 0);
+    if (delta > 0 && milk.effectCaloriesPerCycle > 0 && milk.calorieDelta < 0) {
+      const uptime = Math.min(1, -milk.calorieDelta * 600 / milk.effectCaloriesPerCycle);
+      registerResource(milk.element, milk.item);
+      addFlow(flows, milk.element, milk.Capacity * delta / 100 * uptime * 1000);
+      if (!metabolismFlows.includes(milk.element)) metabolismFlows.push(milk.element);
+    }
   }
-  const scale = critter.scaleGrowth;
-  if (scale?.itemDroppedOnShear && scale.dropMass > 0 && scale.defaultGrowthRate > 0) {
+  const scale = critter.scaleGrowth ?? critter.wellFedShearable;
+  const hasWellFedShear = !!critter.wellFedShearable;
+  if (critter.canBeTamed) variants.push({ key: 'ranchMode', label: '养殖方式', options: [
+    { key: 'tame', label: '精养', deltaFlows: {}, metabolismScale: 1, shearScale: 1, happyScale: 1, surplusScale: 1 },
+    { key: 'glum', label: '驯化散养', deltaFlows: {}, metabolismScale: glumMetabolismScale, shearScale: hasWellFedShear ? glumMetabolismScale : 1, happyScale: 0, surplusScale: 0 },
+    { key: 'wild', label: '野生', deltaFlows: {}, metabolismScale: wildMetabolismScale, shearScale: hasWellFedShear ? wildMetabolismScale * wildScaleGrowthScale : wildScaleGrowthScale, happyScale: 0, surplusScale: 0 },
+  ] });
+  const fertility = critter.fertility;
+  if (fertility?.baseFertileCycles > 0 && fertility.eggPrefab && critter.lifespan > 0) {
+    const incubation = critterById.get(fertility.eggPrefab)?.incubation;
+    const baby = critterById.get(incubation?.spawnedCreature)?.babyMonitor;
+    const adultCycles = critter.lifespan > (baby?.adultThreshold ?? 0) ? critter.lifespan - (baby?.adultThreshold ?? 0) : critter.lifespan;
+    const replaceRate = 1 / (adultCycles * 600);
+    const eggCount = Math.floor(adultCycles * tameFertilityMult / fertility.baseFertileCycles);
+    const surplusRate = Math.max(0, eggCount - 1) * replaceRate;
+    const shellMass = !incubation?.preventEggDrops && incubation?.eggShellRatio > 0 && incubation?.eggMass > 0 ? incubation.eggMass * incubation.eggShellRatio : 0;
+    const drops = (critter.butcherable ?? []).filter((drop) => drop.amount > 0);
+    const replacement = {};
+    for (const drop of drops) { registerResource(drop.id, drop.item, 'count'); addFlow(replacement, drop.id, drop.amount * (resources[drop.id].kind === 'mass' ? 1000 : 1)); }
+    if (shellMass) { registerResource('EggShell'); addFlow(replacement, 'EggShell', shellMass * 1000); }
+    if (baby?.onGrowDropID && baby.onGrowDropUnits > 0) { registerResource(baby.onGrowDropID, baby.item, 'count'); addFlow(replacement, baby.onGrowDropID, baby.onGrowDropUnits * (resources[baby.onGrowDropID].kind === 'mass' ? 1000 : 1)); }
+    for (const [id, amount] of Object.entries(replacement)) addFixed(id, amount * replaceRate);
+    registerResource(fertility.eggPrefab, fertility.egg, 'count');
+    const outputOptions = [{ key: 'egg', label: '产蛋', deltaFlows: {}, surplusDeltaFlows: { [fertility.eggPrefab]: surplusRate } }];
+    if (drops.length || shellMass) outputOptions.push({ key: 'meat', label: drops.length ? '产肉' : '孵化取壳', deltaFlows: {}, surplusDeltaFlows: Object.fromEntries(Object.entries(replacement).map(([id, amount]) => [id, amount * surplusRate])) });
+    const fs = critter.fertilityShearable;
+    if (fs?.percentFertilityConsumedPerMilking > 0) {
+      registerResource(fs.milkElement, fs.item);
+      const count = Math.max(0, Math.floor((adultCycles * tameFertilityMult / fertility.baseFertileCycles - 1) / fs.percentFertilityConsumedPerMilking));
+      outputOptions.push({ key: 'milk', label: '挤卵浆', deltaFlows: {}, surplusDeltaFlows: { [fs.milkElement]: count * fs.dropMass * 1000 * replaceRate } });
+    }
+    variants.push({ key: 'ranchOutput', label: '养殖产出', options: outputOptions });
+  }
+  if (diets.length > 1) variants.push({ key: 'diet', label: '食谱', options: diets.map((diet, index) => ({ key: `diet_${index}`, label: diet.label, deltaFlows: difference(diet.flows, diets[0].flows), ...(critter.wellFedShearable?.requiredDiet && !(diet.flows[critter.wellFedShearable.requiredDiet] < 0) ? { shearScale: 0 } : {}) })) });
+  if (scale?.itemDroppedOnShear && scale.dropMass > 0) {
     const id = scale.itemDroppedOnShear;
     registerResource(id, scale.item, 'count');
-    const rate = scale.dropMass * scale.defaultGrowthRate * (resources[id].kind === 'mass' ? 1000 : 1);
-    addFlow(flows, id, rate);
-    variants.push({ key: 'shear', label: '剪毛', options: [{ key: 'yes', label: '剪毛', deltaFlows: {} }, { key: 'no', label: '不剪毛', deltaFlows: { [id]: -rate } }] });
+    const rate = scale.dropMass * (hasWellFedShear ? 1 / (scale.growthDurationCycles * 600) : scale.defaultGrowthRate) * (resources[id].kind === 'mass' ? 1000 : 1);
+    addFlow(flows, id, rate); shearFlows.push(id);
+    variants.push({ key: 'shear', label: '剪毛', options: [{ key: 'yes', label: '剪毛', deltaFlows: {} }, { key: 'no', label: '不剪毛', deltaFlows: {}, shearScale: 0 }] });
   }
-  const fertility = critter.fertility;
-  if (fertility?.baseFertileCycles > 0 && fertility.eggPrefab) {
-    const egg = fertility.eggPrefab;
-    registerResource(egg, fertility.egg, 'count');
-    const eggRate = 1 / (fertility.baseFertileCycles / 10 * 600);
-    addFlow(flows, egg, eggRate);
-    const options = [{ key: 'egg', label: '产蛋', deltaFlows: {} }];
-    const drops = (critter.butcherable ?? []).filter((drop) => drop.amount > 0);
-    for (const drop of drops) {
-      registerResource(drop.id, drop.item, 'count');
-    }
-    if (drops.length) {
-      const lifespanText = widgets(subEntry.contentContainers, 'CodexText').map((data) => data?.text ?? '').find((text) => text.includes('寿命') && /<b>[\d,.]+周期<\/b>/.test(text));
-      const lifespan = Number(lifespanText?.match(/<b>([\d,.]+)周期<\/b>/)?.[1]?.replaceAll(',', ''));
-      const netRate = lifespan > 0 ? Math.max(0, eggRate - 1 / (lifespan * 600)) : eggRate;
-      const deltaFlows = { [egg]: -eggRate };
-      for (const drop of drops) addFlow(deltaFlows, drop.id, netRate * drop.amount * (resources[drop.id].kind === 'mass' ? 1000 : 1));
-      options.push({ key: 'meat', label: '产肉', deltaFlows });
-    }
-    variants.push({ key: 'ranchOutput', label: '养殖产出', options });
+  if (critter.molt?.onGrowDropID) {
+    const m = critter.molt; registerResource(m.onGrowDropID, m.item, 'count');
+    addFlow(flows, m.onGrowDropID, m.massToDrop / 600 * (resources[m.onGrowDropID].kind === 'mass' ? 1000 : 1)); happyFlows.push(m.onGrowDropID);
   }
+  if (critter.mucus) { const m = critter.mucus; registerResource(m.element, m.item); addFixed(m.element, (m.perCycle + m.dryLandBonusPerCycle) / 600 * 1000); }
   if (!Object.values(flows).some(Boolean) && !variants.length) continue;
   const subCategory = cleanName(entry.name);
   categoryIcons.critter[subCategory] = resolveIcon(entry.icon);
-  nodes.push({ id: `critter:${critter.id}`, category: 'critter', subCategory, name: cleanName(critter.name), dlc: critter.dlc?.requiredDlcIds ?? [], icon: resolveIcon(critter.icon), flows, variants: variants.length ? variants : undefined });
+  nodes.push({ id: `critter:${critter.id}`, category: 'critter', subCategory, name: cleanName(critter.name), dlc: critter.dlc?.requiredDlcIds ?? [], icon: resolveIcon(critter.icon), flows, fixedFlows, metabolismFlows, shearFlows, happyFlows, variants: variants.length ? variants : undefined });
 }
 
 const duplicantIcon = resolveIcon(codexEntries.get('DUPLICANTS')?.icon)?.file;

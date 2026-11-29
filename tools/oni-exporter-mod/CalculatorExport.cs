@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Klei.AI;
+
 using UnityEngine;
 
 internal sealed partial class WikiExport
@@ -16,6 +18,7 @@ internal sealed partial class WikiExport
         public object duplicant;
         public object difficulty;
         public object plantBuffs;
+        public object critterMechanics;
     }
 
     private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
@@ -44,7 +47,8 @@ internal sealed partial class WikiExport
             geysers = Records("geyser", Assets.GetPrefabsWithComponent<GeyserConfigurator>(), prefab => prefab.name, Geyser),
             duplicant = Item("duplicant", Duplicant),
             difficulty = Item("difficulty", Difficulty),
-            plantBuffs = Item("plantBuffs", PlantBuffs)
+            plantBuffs = Item("plantBuffs", PlantBuffs),
+            critterMechanics = Item("critterMechanics", CritterMechanics)
         };
     }
 
@@ -290,9 +294,31 @@ internal sealed partial class WikiExport
         var molt = prefab.GetDef<MoltDropperMonitor.Def>();
         var scale = prefab.GetDef<ScaleGrowthMonitor.Def>();
         var milk = prefab.GetDef<MilkProductionMonitor.Def>();
+        var beckoning = prefab.GetDef<BeckoningMonitor.Def>();
+        var baby = prefab.GetDef<BabyMonitor.Def>();
+        var wfs = prefab.GetDef<WellFedShearable.Def>();
+        var fs = prefab.GetDef<FertilityShearable.Def>();
+        var modifiers = prefab.GetComponent<Modifiers>()?.initialTraits
+            ?.Select(traitId => Db.Get().traits.TryGet(traitId))
+            .Where(trait => trait != null).SelectMany(trait => trait.SelfModifiers).ToArray();
+        var lifespan = modifiers?.FirstOrDefault(mod => mod.AttributeId == Db.Get().Amounts.Age.maxAttribute.Id);
+        var mucus = modifiers?.FirstOrDefault(mod => mod.AttributeId == Db.Get().Amounts.Mucus.deltaAttribute.Id);
         return new
         {
             id = id.PrefabTag.Name, name = prefab.GetProperName(), dlc = Dlc(id), icon = Icon(Def.GetUISprite(prefab)),
+            lifespan = lifespan?.Value,
+            canBeTamed = prefab.GetDef<WildnessMonitor.Def>() != null,
+            babyMonitor = baby == null ? null : new
+            {
+                adultPrefab = baby.adultPrefab.Name, baby.adultThreshold, baby.onGrowDropID, baby.onGrowDropUnits,
+                item = string.IsNullOrEmpty(baby.onGrowDropID) ? null : Material(baby.onGrowDropID.ToTag(), baby.onGrowDropUnits)
+            },
+            mucus = mucus == null ? null : new
+            {
+                perSecond = mucus.Value, perCycle = mucus.Value * 600f,
+                dryLandBonusPerCycle = SnailTuning.MUCUS_PER_CYCLE_DRY_LAND_BONUS,
+                element = SimHashes.Mucus, item = Material(SimHashes.Mucus.CreateTag())
+            },
             diet = diet?.infos?.Select(food => new
             {
                 consumedTags = food.consumedTags?.Select(tag => tag.Name).ToArray(),
@@ -324,6 +350,7 @@ internal sealed partial class WikiExport
             incubation = incubation == null ? null : new
             {
                 incubation.preventEggDrops, incubation.eggShellRatio, incubation.baseIncubationRate,
+                eggMass = prefab.GetComponent<PrimaryElement>()?.Mass ?? 0f,
                 spawnedCreature = incubation.spawnedCreature.Name, item = Material(incubation.spawnedCreature)
             },
             elementDropper = dropper == null ? null : new
@@ -342,9 +369,25 @@ internal sealed partial class WikiExport
                 scale.levelCount, scale.defaultGrowthRate, scale.targetAtmosphere, scale.dropMass,
                 itemDroppedOnShear = scale.itemDroppedOnShear.Name, item = Material(scale.itemDroppedOnShear, scale.dropMass)
             },
+            wellFedShearable = wfs == null ? null : new
+            {
+                wfs.effectId, wfs.caloriesPerCycle, wfs.growthDurationCycles, wfs.dropMass,
+                itemDroppedOnShear = wfs.itemDroppedOnShear.Name,
+                requiredDiet = wfs.requiredDiet.IsValid ? wfs.requiredDiet.Name : null,
+                item = Material(wfs.itemDroppedOnShear, wfs.dropMass)
+            },
+            fertilityShearable = fs == null ? null : new
+            {
+                fs.milkElement, fs.dropMass, fs.minimumFertility, fs.percentFertilityConsumedPerMilking,
+                fs.requiresHappy, fs.suppressedByElderly, item = Material(fs.milkElement.CreateTag(), fs.dropMass)
+            },
             milkProduction = milk == null ? null : new
             {
                 milk.element, milk.effectId, milk.Capacity, milk.CaloriesPerCycle, milk.HappinessRequired,
+                baseDelta = Db.Get().Amounts.MilkProduction.deltaAttribute.BaseValue,
+                calorieDelta = modifiers?.Where(mod => mod.AttributeId == Db.Get().Amounts.Calories.deltaAttribute.Id).Sum(mod => mod.Value),
+                effectCaloriesPerCycle = milk.effectId == null ? beckoning?.caloriesPerCycle : milk.CaloriesPerCycle,
+                effect = ExportEffect(milk.effectId ?? beckoning?.effectId),
                 item = Material(milk.element.CreateTag())
             }
         };
@@ -421,6 +464,41 @@ internal sealed partial class WikiExport
                 level.id, level.label, level.tooltip,
                 deltaWatts = wattageMap != null && wattageMap.TryGetValue(level.id, out var mod) ? mod.value : 0f
             }).ToArray()
+        };
+    }
+
+    private static object EffectModifiers(Effect effect) => effect?.SelfModifiers?.Select(m => new
+    {
+        m.AttributeId, m.Value, m.IsMultiplier
+    }).ToArray();
+
+    private static object CritterMechanics()
+    {
+        var def = new HappinessMonitor.Def();
+        var wildness = Assets.TryGetPrefab("Hatch")?.GetDef<WildnessMonitor.Def>();
+        var happiness = new HappinessMonitor();
+        happiness.CreateStates(happiness);
+        happiness.BindStates();
+        happiness.InitializeStates(out _);
+        var baby = new BabyMonitor();
+        baby.CreateStates(baby);
+        baby.BindStates();
+        baby.InitializeStates(out _);
+        Effect HappinessEffect(string name) => (Effect)typeof(HappinessMonitor)
+            .GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(happiness);
+        return new
+        {
+            reproductionHappinessMultiplier = typeof(HappinessMonitor).GetField("REPRODUCTION_HAPPINESS_MULTIPLIER",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetRawConstantValue(),
+            def.happyThreshold, def.glumThreshold, def.miserableThreshold,
+            ranchedEffect = ExportEffect("Ranched"),
+            wildEffect = EffectModifiers(wildness?.wildEffect),
+            tameEffect = EffectModifiers(wildness?.tameEffect),
+            glumTameEffect = EffectModifiers(HappinessEffect("glumTameEffect")),
+            glumWildEffect = EffectModifiers(HappinessEffect("glumWildEffect")),
+            miserableTameEffect = EffectModifiers(HappinessEffect("miserableTameEffect")),
+            miserableWildEffect = EffectModifiers(HappinessEffect("miserableWildEffect")),
+            babyEffect = EffectModifiers(baby.babyEffect)
         };
     }
 

@@ -17,6 +17,8 @@ export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance,
   let totalScale = 1;
   let totalBonus = 0;
   let totalTinkerScale = 1;
+  let metabolismScale = 1, shearScale = 1, happyScale = 1, surplusScale = 1;
+  const surplus: Record<string, number>[] = [];
   const costs: { resourceId: string; ratePerUnit: number }[] = [];
   for (const group of nodeDef.variants ?? []) {
     const option = group.options.find(({ key }) => key === instance.variantSelections[group.key]) ?? group.options[0];
@@ -26,13 +28,24 @@ export function resolveNodeFlows(nodeDef: CalcNodeDef, instance: LPNodeInstance,
     totalScale *= option?.growthScale ?? 1;
     totalBonus += option?.growthBonus ?? 0;
     totalTinkerScale *= option?.tinkerScale ?? 1;
+    metabolismScale *= option?.metabolismScale ?? 1;
+    shearScale *= option?.shearScale ?? 1;
+    happyScale *= option?.happyScale ?? 1;
+    surplusScale *= option?.surplusScale ?? 1;
+    if (option?.surplusDeltaFlows) surplus.push(option.surplusDeltaFlows);
     if (option?.tinkerCost) costs.push(option.tinkerCost);
   }
   for (const id of nodeDef.growthFlows ?? []) if (flows[id]) flows[id] *= totalScale * (1 + totalBonus);
   for (const id of nodeDef.scaleOnlyFlows ?? []) if (flows[id]) flows[id] *= totalScale;
+  for (const [id, rate] of Object.entries(nodeDef.fixedFlows ?? {})) flows[id] = (flows[id] ?? 0) - rate;
+  for (const [ids, scale] of [[nodeDef.metabolismFlows, metabolismScale], [nodeDef.shearFlows, shearScale], [nodeDef.happyFlows, happyScale]] as const) {
+    for (const id of ids ?? []) if (flows[id]) flows[id] *= scale;
+  }
+  for (const [id, rate] of Object.entries(nodeDef.fixedFlows ?? {})) flows[id] = (flows[id] ?? 0) + rate;
   if (totalTinkerScale > 0) for (const cost of costs) {
     flows[cost.resourceId] = (flows[cost.resourceId] ?? 0) + cost.ratePerUnit * totalTinkerScale;
   }
+  for (const delta of surplus) for (const [id, rate] of Object.entries(delta)) flows[id] = (flows[id] ?? 0) + rate * surplusScale;
   for (const [id, rate] of Object.entries(flows)) if (Math.abs(rate) < FLOAT_ZERO) delete flows[id];
   if (nodeDef.category === 'duplicant') {
     if (flows[RESOURCE_CALORIES] < 0) flows[RESOURCE_CALORIES] *= options.calorieBurnMultiplier ?? 1;

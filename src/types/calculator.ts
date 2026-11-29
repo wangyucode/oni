@@ -31,6 +31,11 @@ export interface CalcNodeVariantOption {
   growthScale?: number;
   growthBonus?: number;
   tinkerScale?: number;
+  metabolismScale?: number;
+  shearScale?: number;
+  happyScale?: number;
+  surplusScale?: number;
+  surplusDeltaFlows?: Record<string, number>;
   tinkerCost?: { resourceId: string; ratePerUnit: number };
 }
 
@@ -43,6 +48,10 @@ export interface CalcNodeDef {
   icon?: CalcIcon;
   /** Base resource flows: positive=produce, negative=consume, unit = kind's base unit/s */
   flows: Record<string, number>;
+  fixedFlows?: Record<string, number>;
+  metabolismFlows?: string[];
+  shearFlows?: string[];
+  happyFlows?: string[];
   growthFlows?: string[];
   scaleOnlyFlows?: string[];
   variants?: CalcNodeVariantGroup[];
