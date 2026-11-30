@@ -289,12 +289,28 @@ internal sealed partial class WikiExport
         };
     }
 
-    private object ExportElement(Element element) => new
+    private object ExportElement(Element element)
     {
-        element.id, localizedName = element.name, element.description, element.state, element.dlcId,
-        element.specificHeatCapacity, element.thermalConductivity, element.lowTemp, element.highTemp,
-        element.lowTempTransitionTarget, element.highTempTransitionTarget, element.molarMass,
-        uiColourHex = ColorUtility.ToHtmlStringRGBA(element.substance.uiColour),
-        icon = Icon(Def.GetUISprite(element))
-    };
+        var sublimate = ElementLoader.FindElementByHash(element.sublimateId);
+        if (sublimate == null)
+        {
+            var component = Assets.TryGetPrefab(element.tag)?.GetComponent<Sublimates>();
+            if (component != null) sublimate = ElementLoader.FindElementByHash(component.info.sublimatedElement);
+        }
+        return new
+        {
+            element.id, localizedName = element.name, element.description, element.state, element.dlcId, element.disabled,
+            element.specificHeatCapacity, element.thermalConductivity, element.lowTemp, element.highTemp,
+            element.lowTempTransitionTarget, element.highTempTransitionTarget,
+            lowTempTransitionOreID = ElementLoader.FindElementByHash(element.lowTempTransitionOreID)?.id,
+            element.lowTempTransitionOreMassConversion,
+            highTempTransitionOreID = ElementLoader.FindElementByHash(element.highTempTransitionOreID)?.id,
+            element.highTempTransitionOreMassConversion,
+            sublimateTarget = sublimate?.id,
+            element.offGasPercentage,
+            element.molarMass,
+            uiColourHex = ColorUtility.ToHtmlStringRGBA(element.substance.uiColour),
+            icon = Icon(Def.GetUISprite(element))
+        };
+    }
 }

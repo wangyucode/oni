@@ -9,7 +9,7 @@ import GlobalSvgFilters from '@/components/ui/GlobalSvgFilters';
 import { useCalculatorData } from '@/contexts/CalculatorDataContext';
 import { useLPPlan } from '@/contexts/LPPlanContext';
 import type { MergeResult } from '@/contexts/LPPlanContext';
-import { transValue, useUnit } from '@/contexts/UnitContext';
+import { HUNGER_OPTIONS, transValue, useUnit } from '@/contexts/UnitContext';
 import { resolveNodeFlows } from '@/lib/lp-solver';
 import { RESOURCE_CALORIES, RESOURCE_HEAT, RESOURCE_POWER } from '@/types/calculator';
 import type { CalcNodeDef, LPNodeInstance, ResourceConstraintMode } from '@/types/calculator';
@@ -23,6 +23,15 @@ const constraintLabels: Record<ResourceConstraintMode, string> = {
   zero: '=0',
 };
 const timeUnits = ['秒', '周期'] as const;
+const difficultyLabels: Record<string, string> = {
+  Disabled: HUNGER_OPTIONS[0].label,
+  Easy: HUNGER_OPTIONS[1].label,
+  Default: HUNGER_OPTIONS[2].label,
+  Hard: HUNGER_OPTIONS[3].label,
+  VeryHard: HUNGER_OPTIONS[4].label,
+};
+const formatDifficulty = (option: { id: string; label: string; multiplier: number }) =>
+  `${difficultyLabels[option.id] ?? option.label} (${option.multiplier * 100}%)`;
 
 export default function Index() {
   useShareAppMessage(() => sharedMessage);
@@ -65,7 +74,7 @@ export default function Index() {
 
   function showMerge(result: MergeResult, definition: CalcNodeDef) {
     if (!result.merged) return;
-    const unit = definition.category === 'duplicant' ? '人' : '台';
+    const unit = { duplicant: '人', plant: '株', critter: '只', phase: 'kg/s' }[definition.category] ?? '台';
     Taro.showToast({ title: result.mode === 'solve' ? '已合并为待求解节点' : `已合并同类节点，当前 ${result.count} ${unit}`, icon: 'none' });
   }
 
@@ -188,7 +197,7 @@ export default function Index() {
           }
           />
         </Picker>
-        <Picker mode='selector' range={dataset.difficulty.calorieBurn.map(({ label, multiplier }) => `${label} (${multiplier * 100}%)`)}
+        <Picker mode='selector' range={dataset.difficulty.calorieBurn.map(formatDifficulty)}
           value={Math.max(0, dataset.difficulty.calorieBurn.findIndex(({ id }) => id === plan.difficultyId))}
           onChange={({ detail }) => {
             const option = dataset.difficulty.calorieBurn[Number(detail.value)];
@@ -196,7 +205,7 @@ export default function Index() {
           }}
         >
           <Cell align='center' title='游戏难度' clickable extra={
-            <View className='lp-row lp-setting-value'><Text>{(() => { const option = dataset.difficulty.calorieBurn.find(({ id }) => id === plan.difficultyId) ?? dataset.difficulty.calorieBurn.find(({ id }) => id === 'Default'); return option ? `${option.label} (${option.multiplier * 100}%)` : ''; })()}</Text><ArrowRight size={12} /></View>
+            <View className='lp-row lp-setting-value'><Text>{(() => { const option = dataset.difficulty.calorieBurn.find(({ id }) => id === plan.difficultyId) ?? dataset.difficulty.calorieBurn.find(({ id }) => id === 'Default'); return option ? formatDifficulty(option) : ''; })()}</Text><ArrowRight size={12} /></View>
           }
           />
         </Picker>

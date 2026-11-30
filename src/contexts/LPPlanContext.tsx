@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import Taro from '@tarojs/taro';
 import { solveLPPlan } from '@/lib/lp-solver';
+import { LP_STORAGE_VERSION } from '@/types/calculator';
 import type { CalcNodeDef, LPNodeInstance, LPProject, LPSolveResult, ResourceConstraintMode } from '@/types/calculator';
 import { useCalculatorData } from './CalculatorDataContext';
 
@@ -28,6 +29,7 @@ function mergeNodes(target: LPNodeInstance, source: LPNodeInstance): LPNodeInsta
 }
 
 interface PlanState {
+  version: number;
   projects: LPProject[];
   activeProjectId: string;
 }
@@ -80,7 +82,12 @@ function createProject(name = '方案1'): LPProject {
 function readState(): PlanState {
   try {
     const saved = Taro.getStorageSync(STORAGE_KEY) as PlanState | undefined;
+    if (saved && saved.version !== LP_STORAGE_VERSION) {
+      Taro.removeStorageSync(STORAGE_KEY);
+      Taro.showToast({ title: '存档版本已更新，已重置为默认方案', icon: 'none' });
+    }
     if (saved?.projects?.length) {
+      if (saved.version !== LP_STORAGE_VERSION) throw new Error('存档版本不匹配');
       const active = saved.projects.find(({ id }) => id === saved.activeProjectId) ?? saved.projects[0];
       const projects = saved.projects.map((project) => ({
         ...project,
@@ -89,13 +96,13 @@ function readState(): PlanState {
           count: Number.isFinite(count) ? Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.round(count))) : 1,
         })),
       }));
-      return { projects, activeProjectId: active.id };
+      return { version: LP_STORAGE_VERSION, projects, activeProjectId: active.id };
     }
   } catch {
     // Start a fresh plan if local storage is unavailable.
   }
   const project = createProject();
-  return { projects: [project], activeProjectId: project.id };
+  return { version: LP_STORAGE_VERSION, projects: [project], activeProjectId: project.id };
 }
 
 export function useLPPlan() {
@@ -110,6 +117,9 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
   const [difficultyId, setDifficultyId] = useState(() => {
     try { return (Taro.getStorageSync('lp_difficulty_v4') as string) || 'Default'; } catch { return 'Default'; }
   });
+  useEffect(() => {
+    if (dataset && !dataset.difficulty.calorieBurn.some(({ id }) => id === difficultyId)) setDifficultyId('Default');
+  }, [dataset, difficultyId]);
   const solverOptions = useMemo(() => ({
     calorieBurnMultiplier: dataset?.difficulty.calorieBurn.find(({ id }) => id === difficultyId)?.multiplier,
     bionicDeltaWatts: dataset?.difficulty.bionicWattage.find(({ id }) => id === (difficultyId === 'Disabled' ? 'VeryEasy' : difficultyId))?.deltaWatts,
@@ -123,7 +133,7 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      Taro.setStorageSync(STORAGE_KEY, state);
+      Taro.setStorageSync(STORAGE_KEY, { ...state, version: LP_STORAGE_VERSION });
     } catch {
       // Keep the current plans usable if local storage is unavailable.
     }
@@ -173,7 +183,7 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
       let number = 1;
       while (current.projects.some(({ name }) => name === `方案${number}`)) number++;
       const project = createProject(`方案${number}`);
-      return { projects: [...current.projects, project], activeProjectId: project.id };
+      return { ...current, projects: [...current.projects, project], activeProjectId: project.id };
     }),
     removeProject: (projectId) => {
       const fallback = createProject();
@@ -181,6 +191,7 @@ export function LPPlanProvider({ children }: { children: ReactNode }) {
         const remaining = current.projects.filter(({ id }) => id !== projectId);
         const projects = remaining.length ? remaining : [fallback];
         return {
+          ...current,
           projects,
           activeProjectId: current.activeProjectId === projectId ? projects[0].id : current.activeProjectId,
         };

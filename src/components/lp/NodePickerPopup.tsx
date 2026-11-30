@@ -35,6 +35,7 @@ const categories: { id: CalcNodeDef['category']; label: string }[] = [
   { id: 'building', label: '建筑' },
   { id: 'plant', label: '植物' },
   { id: 'critter', label: '动物' },
+  { id: 'phase', label: '相变' },
 ];
 
 export default function NodePickerPopup({ nodes, categoryIcons, onClose, onAdd }: Props) {
@@ -47,7 +48,7 @@ export default function NodePickerPopup({ nodes, categoryIcons, onClose, onAdd }
   const subCategories = [...new Set(categoryNodes.map((node) => node.subCategory))];
   const selectedCategory = categories.find(({ id }) => id === category);
   const matching = query
-    ? nodes.filter((node) => `${node.name} ${node.id} ${node.subCategory} ${categories.find(({ id }) => id === node.category)?.label ?? ''}`.toLowerCase().includes(query))
+    ? nodes.filter((node) => `${node.name} ${node.id} ${node.subCategory} ${categories.find(({ id }) => id === node.category)?.label ?? ''} ${(node.variants ?? []).flatMap(({ options }) => options.map(({ label }) => label)).join(' ')}`.toLowerCase().includes(query))
     : categoryNodes.filter((node) => node.subCategory === subCategory);
 
   function selectCategory(id: CalcNodeDef['category']) {
@@ -75,7 +76,7 @@ export default function NodePickerPopup({ nodes, categoryIcons, onClose, onAdd }
           <View className='lp-grid'>
             {!query && !category && available.map(({ id, label }) => (
               <View className='lp-picker-cell' key={id} onClick={() => selectCategory(id)}>
-                <CalculatorIcon icon={(id === 'plant' ? categoryIcons?.plant?.['植物'] : undefined) ?? nodes.find((node) => node.category === id)?.icon} />
+                <CalculatorIcon icon={(id === 'plant' ? categoryIcons?.plant?.['植物'] : id === 'phase' ? categoryIcons?.phase?.['相变'] : undefined) ?? nodes.find((node) => node.category === id)?.icon} />
                 <Text>{label}</Text>
               </View>
             ))}

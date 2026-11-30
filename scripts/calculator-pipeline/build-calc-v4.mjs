@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readExport = (file) => JSON.parse(readFileSync(resolve(root, '.cache/oni-v4-export', file), 'utf8'));
-const { buildings, complexRecipes, foods, duplicant, plants, critters, difficulty, plantBuffs, critterMechanics } = readExport('calculator-data.json');
+const { buildings, complexRecipes, foods, duplicant, plants, critters, difficulty, plantBuffs, critterMechanics, compostables } = readExport('calculator-data.json');
 const foodMap = new Map(foods.map((food) => [food.id, food]));
 const { elements, entries } = readExport('codex-export.json');
 const codexEntries = new Map(entries.map((entry) => [entry.id.toUpperCase(), entry]));
@@ -17,10 +17,10 @@ const inputVariants = {
   Filter: ['过滤介质', ['Sand', 'Regolith']],
   BuildingWood: ['木料', ['WoodLog', 'PalmWood', 'FabricatedWood']],
   PlastifiableLiquid: ['塑料单体', ['Petroleum', 'SugarWater', 'NaturalResin']],
-  Compostable: ['可堆肥物', ['ToxicSand', 'SnailShell']],
+  Compostable: ['可堆肥物', []],
 };
 
-const variantItems = { SnailShell: { text: '缓螺壳', icon: { file: 'snail_lime_shell_0_ui_False.webp' } } };
+const variantItems = {};
 
 // These power ratings come from transformers or a critter proxy.
 const excludedBuildings = new Set(['PowerTransformer', 'PowerTransformerSmall', 'StaterpillarGenerator', 'Shower', 'GourmetCookingStation', 'Smoker']);
@@ -30,7 +30,7 @@ const resources = {
   __heat__: { id: '__heat__', name: '热量', kind: 'heat' },
 };
 const nodes = [];
-const categoryIcons = { building: {} };
+const categoryIcons = { building: {}, phase: {} };
 const storyBuildings = new Set(['MassiveHeatSink', 'MegaBrainTank']);
 const imagesDir = resolve(root, 'dist-v4/images');
 
@@ -62,6 +62,40 @@ function registerResource(id, item, defaultKind = 'mass') {
   return resources[id].name;
 }
 
+const phaseNames = { solid: '固体', liquid: '液体', gas: '气体' };
+const phaseCategoryIcons = { solid: 'ELEMENTSSOLID', liquid: 'ELEMENTSLIQUID', gas: 'ELEMENTSGAS' };
+const elementPhase = (element) => typeof element.state === 'number' ? phaseByStateBits[element.state & 3] : phaseByName[element.state];
+const validElementTarget = (source, target) => target && target !== 0 && target !== source.id && elementMap.has(target);
+for (const element of elements) {
+  const phase = elementPhase(element);
+  if (element.disabled || !phase || !phaseNames[phase]) continue;
+  const flowsByTransition = [];
+  for (const [key, prefix, targetKey, oreKey, conversionKey, tempKey] of [
+    ['high', 'highTemp', 'highTempTransitionTarget', 'highTempTransitionOreID', 'highTempTransitionOreMassConversion', 'highTemp'],
+    ['low', 'lowTemp', 'lowTempTransitionTarget', 'lowTempTransitionOreID', 'lowTempTransitionOreMassConversion', 'lowTemp'],
+  ]) {
+    const target = element[targetKey];
+    if (!validElementTarget(element, target)) continue;
+    const ore = element[oreKey], ratio = element[conversionKey];
+    const flows = { [element.id]: -1000 };
+    if (validElementTarget(element, ore) && ratio > 0) {
+      addFlow(flows, target, roundRate(1000 * (1 - ratio)));
+      addFlow(flows, ore, roundRate(1000 * ratio));
+    } else flows[target] = 1000;
+    const temperature = Number.isFinite(element[tempKey]) ? ` (${((element[tempKey] - 273.15).toFixed(1)).replace(/\.0$/, '')}°C)` : '';
+    flowsByTransition.push({ key, label: `${key === 'high' ? '高温' : '低温'} → ${registerResource(target)}${validElementTarget(element, ore) && ratio > 0 ? ` + ${registerResource(ore)}` : ''}${temperature}`, deltaFlows: flows });
+  }
+  if (validElementTarget(element, element.sublimateTarget)) {
+    const target = element.sublimateTarget;
+    flowsByTransition.push({ key: 'sublimate', label: `${phase === 'liquid' || element.offGasPercentage > 0 ? '挥发' : '升华'} → ${registerResource(target)}`, deltaFlows: { [element.id]: -1000, [target]: 1000 } });
+  }
+  if (!flowsByTransition.length) continue;
+  registerResource(element.id);
+  nodes.push({ id: `phase:${element.id}`, category: 'phase', subCategory: phaseNames[phase], name: cleanName(element.localizedName), dlc: element.dlcId ? [element.dlcId] : [], icon: resolveIcon(element.icon), flows: {}, variants: [{ key: 'transition', label: '相变方式', options: flowsByTransition }] });
+}
+categoryIcons.phase['相变'] = resolveIcon(codexEntries.get('ELEMENTS')?.icon);
+for (const [phase, name] of Object.entries(phaseNames)) categoryIcons.phase[name] = resolveIcon(codexEntries.get(phaseCategoryIcons[phase])?.icon);
+
 for (const building of buildings) {
   const { elementConverter: converter, energyGenerator: generator, elementConsumer: consumer } = building;
   if (excludedBuildings.has(building.id)) continue;
@@ -86,6 +120,16 @@ for (const building of buildings) {
   for (const output of converter?.outputElements ?? []) {
     addMass(output.elementHash, output.massGenerationRate, output.item);
   }
+  if (building.id === 'AlgaeHabitat') {
+    // This building consumes ambient CO2 separately and reports its polluted water in the codex.
+    if (consumer?.elementToConsume !== 'CarbonDioxide') throw new Error('藻类箱缺少二氧化碳消耗数据');
+    addMass(consumer.elementToConsume, -consumer.consumptionRate, consumer.item, true);
+    const waterOutput = widgets(codexEntries.get('ALGAEHABITAT'), 'CodexTextWithTooltip')
+      .find(({ linkID }) => linkID === 'DIRTYWATER');
+    const rate = Number(cleanName(waterOutput?.text)?.match(/：\s*([\d.]+)克\/秒/)?.[1]);
+    if (!rate) throw new Error('藻类箱缺少污染水产出数据');
+    addMass('DirtyWater', rate / 1000);
+  }
   // AllGas/AllLiquid consumers use Vacuum as a placeholder when moving fluid.
   if (!converter && consumer && consumer.elementToConsume !== 'Vacuum') {
     addMass(consumer.elementToConsume, -consumer.consumptionRate, consumer.item, true);
@@ -106,7 +150,57 @@ for (const building of buildings) {
   if (heat) flows.__heat__ = heat;
 
   const variants = [];
+  if (building.id === 'Desalinator') {
+    const converters = building.elementConverters;
+    if (!converters?.length) throw new Error('脱盐器缺少转换模式数据');
+    const modes = converters.map((mode) => {
+      const rates = {};
+      for (const input of mode.consumedElements ?? []) {
+        registerResource(input.tag, input.item);
+        addFlow(rates, input.tag, -roundRate(input.MassConsumptionRate * 1000));
+      }
+      for (const output of mode.outputElements ?? []) {
+        registerResource(output.elementHash, output.item);
+        addFlow(rates, output.elementHash, roundRate(output.massGenerationRate * 1000));
+      }
+      return rates;
+    });
+    variants.push({ key: 'input', label: '原料', options: converters.map((mode, index) => ({
+      key: mode.consumedElements[0].tag,
+      label: registerResource(mode.consumedElements[0].tag, mode.consumedElements[0].item),
+      deltaFlows: difference(modes[index], modes[0]),
+    })) });
+  }
+  if (building.id === 'AlgaeHabitat') {
+    // The in-game codex specifies the light bonus; it only increases oxygen output.
+    const entry = codexEntries.get('ALGAEHABITAT');
+    const description = widgets(entry, 'CodexText').map(({ text }) => cleanName(text)).find((text) => /光照.*提升\s*\d+(?:\.\d+)?%/.test(text));
+    const bonus = Number(description?.match(/光照.*提升\s*(\d+(?:\.\d+)?)%/)?.[1]);
+    if (!bonus || !flows.Oxygen) throw new Error('藻类箱缺少光照加成或氧气产出数据');
+    variants.push({ key: 'light', label: '光照', options: [
+      { key: 'dark', label: '无光照', deltaFlows: {} },
+      { key: 'lit', label: '有光照', deltaFlows: { Oxygen: roundRate(flows.Oxygen * bonus / 100) } },
+    ] });
+  }
   for (const [tag, rate] of taggedInputs) {
+    if (tag === 'Compostable') {
+      if (!compostables?.length) throw new Error('缺少可堆肥物导出数据');
+      const seeds = new Set(plants.map((plant) => plant.seedProducer?.seedId).filter(Boolean));
+      const items = compostables.map((entry) => {
+        const id = entry.id.startsWith('Compost') ? entry.id.slice('Compost'.length) : entry.id;
+        const isCount = foodMap.has(id) || seeds.has(id) || id.endsWith('Seed');
+        if (isCount && !(entry.mass > 0)) throw new Error(`可堆肥物缺少单位质量：${id}`);
+        registerResource(id, entry.item, isCount ? 'count' : 'mass');
+        return { id, amount: isCount ? rate / (entry.mass * 1000) : rate };
+      });
+      const [first, ...rest] = items;
+      flows[first.id] = (flows[first.id] ?? 0) + first.amount;
+      variants.push({ key: tag, label: '可堆肥物', options: [
+        { key: first.id, label: resources[first.id].name, deltaFlows: {} },
+        ...rest.map(({ id, amount }) => ({ key: id, label: resources[id].name, deltaFlows: { [first.id]: -first.amount, [id]: amount } })),
+      ] });
+      continue;
+    }
     const [label, [defaultId, ...alternatives]] = inputVariants[tag];
     flows[defaultId] = (flows[defaultId] ?? 0) + rate;
     variants.push({
@@ -181,53 +275,52 @@ function difference(target, base) {
   return result;
 }
 
-const cookingIds = ['MicrobeMusher', 'CookingStation', 'GourmetCookingStation', 'Deepfryer', 'Smoker', 'SushiBar', 'EggCracker'];
-const cookingGroups = new Map();
-for (const recipe of complexRecipes) for (const fabricator of recipe.fabricators ?? []) {
-  if (!cookingIds.includes(fabricator) || !recipe.time || !recipe.results?.length) continue;
-  const key = fabricator === 'EggCracker' ? fabricator : `${fabricator}:${recipe.results[0].material}`;
-  if (!cookingGroups.has(key)) cookingGroups.set(key, []);
-  cookingGroups.get(key).push(recipe);
-}
-for (const [key, recipes] of cookingGroups) {
-  const fabricator = key.split(':')[0];
-  const building = buildings.find(({ id }) => id === fabricator);
-  if (!building) continue;
-  const continuous = {};
-  addFlow(continuous, '__power__', -(building.powerConsumption ?? 0));
-  addFlow(continuous, '__heat__', (building.selfHeat ?? 0) + (building.exhaustHeat ?? 0));
-  for (const input of building.elementConverter?.consumedElements ?? []) {
-    registerResource(input.tag, input.item);
-    addFlow(continuous, input.tag, -input.MassConsumptionRate * 1000);
-  }
-  for (const output of building.elementConverter?.outputElements ?? []) {
-    registerResource(output.elementHash, output.item);
-    addFlow(continuous, output.elementHash, output.massGenerationRate * 1000);
+// Fabricators, including cooking stations, expose their recipes on the building node.
+const fabricatorIds = new Set(complexRecipes.flatMap((recipe) => recipe.fabricators ?? []));
+for (const fabricatorId of fabricatorIds) {
+  const fabricator = buildings.find(({ id }) => id === fabricatorId);
+  const recipes = complexRecipes.filter((recipe) => recipe.fabricators?.includes(fabricatorId) && recipe.time > 0 && recipe.ingredients?.length && recipe.results?.length);
+  if (!fabricator || !recipes.length) continue;
+  const entry = codexEntries.get(fabricatorId.toUpperCase());
+  const categoryEntry = codexEntries.get(entry?.parentId?.toUpperCase());
+  if (categoryEntry?.parentId !== 'BUILDINGS') continue;
+  const existingIndex = nodes.findIndex(({ id }) => id === `building:${fabricatorId}`);
+  const continuous = existingIndex >= 0 ? nodes[existingIndex].flows : {
+    __power__: -fabricator.powerConsumption, __heat__: fabricator.selfHeat + fabricator.exhaustHeat,
+  };
+  if (existingIndex < 0) {
+    for (const input of fabricator.elementConverter?.consumedElements ?? []) {
+      registerResource(input.tag, input.item);
+      addFlow(continuous, input.tag, -input.MassConsumptionRate * 1000);
+    }
+    for (const output of fabricator.elementConverter?.outputElements ?? []) {
+      registerResource(output.elementHash, output.item);
+      addFlow(continuous, output.elementHash, output.massGenerationRate * 1000);
+    }
   }
   const recipeFlows = recipes.map((recipe) => {
     const flows = { ...continuous };
-    for (const [items, sign] of [[recipe.ingredients, -1], [recipe.results, 1]]) for (const item of items ?? []) {
-      if (item.doNotConsume && sign < 0) continue;
+    for (const [items, sign] of [[recipe.ingredients, -1], [recipe.results, 1]]) for (const item of items) {
       registerResource(item.material, item.item, 'count');
+      if (item.doNotConsume && sign < 0) continue;
       addFlow(flows, item.material, sign * item.amount / recipe.time * (resources[item.material].kind === 'mass' ? 1000 : 1));
     }
     return flows;
   });
-  const first = recipes[0];
-  const common = new Set(first.ingredients.map((item) => item.material));
-  for (const recipe of recipes.slice(1)) for (const id of [...common]) if (!recipe.ingredients.some((item) => item.material === id)) common.delete(id);
-  const options = recipes.map((recipe, index) => ({
-    key: fabricator === 'EggCracker' ? recipe.ingredients[0].material : recipe.id,
-    label: recipe.ingredients.filter((item) => fabricator === 'EggCracker' || !common.has(item.material)).map((item) => resources[item.material].name).join('、') || '默认',
-    deltaFlows: difference(recipeFlows[index], recipeFlows[0]),
-  }));
-  const result = first.results[0];
-  nodes.push({ id: `building:${key}`, category: 'building', subCategory: '食物',
-    name: fabricator === 'EggCracker' ? cleanName(building.name) : `${resources[result.material].name}（${cleanName(building.name)}）`,
-    dlc: building.dlc?.requiredDlcIds ?? [], icon: resolveIcon(fabricator === 'EggCracker' ? building.icon : result.item?.icon),
-    flows: recipeFlows[0], variants: options.length > 1 ? [{ key: fabricator === 'EggCracker' ? 'egg' : 'recipe', label: fabricator === 'EggCracker' ? '蛋种' : '配方', options }] : undefined });
+  const subCategory = cleanName(categoryEntry.name);
+  const definition = {
+    id: `building:${fabricatorId}`, category: 'building', subCategory,
+    name: cleanName(fabricator.name), dlc: fabricator.dlc?.requiredDlcIds ?? [], icon: resolveIcon(fabricator.icon), flows: recipeFlows[0],
+    variants: [{ key: 'recipe', label: '配方', options: recipes.map((recipe, index) => ({
+      key: recipe.id,
+      label: `${recipe.ingredients.map((item) => resources[item.material].name).join('、')} → ${recipe.results.map((item) => resources[item.material].name).join('、')}`,
+      deltaFlows: difference(recipeFlows[index], recipeFlows[0]),
+    })) }],
+  };
+  if (existingIndex >= 0) nodes[existingIndex] = definition;
+  else nodes.push(definition);
+  categoryIcons.building[subCategory] = resolveIcon(categoryEntry.icon);
 }
-categoryIcons.building['食物'] = resolveIcon(codexEntries.get(codexEntries.get('MICROBEMUSHER')?.parentId?.toUpperCase())?.icon);
 
 categoryIcons.plant = { 植物: resolveIcon(codexEntries.get('PLANTS')?.icon) };
 const defaultGrowing = plants.find((plant) => plant.growing?.GROWTH_RATE && plant.growing?.WILD_GROWTH_RATE).growing;
@@ -271,10 +364,15 @@ for (const plant of plants) {
     ] });
   } else if (hasCrop) {
     for (const product of crop.products) {
-      registerResource(product.cropId, product.item, 'count');
-      const resource = resources[product.cropId];
-      const rate = product.quantity / crop.cropDuration * (plant.branch?.maxBranchCount ?? 1);
-      const id = product.cropId;
+      // Model the Mimika's eventual seed as the steady-state harvest output.
+      const seed = plant.id === 'ButterflyPlant' && product.cropId === 'Butterfly'
+        ? critters.find((critter) => critter.id === product.cropId)?.butcherable?.find((drop) => drop.id === plant.seedProducer?.seedId)
+        : null;
+      if (plant.id === 'ButterflyPlant' && product.cropId === 'Butterfly' && !seed) throw new Error('拟蛾缺少拟种产出数据');
+      const id = seed?.id ?? product.cropId;
+      registerResource(id, seed?.item ?? product.item, 'count');
+      const resource = resources[id];
+      const rate = product.quantity * (seed?.amount ?? 1) / crop.cropDuration * (plant.branch?.maxBranchCount ?? 1);
       addFlow(flows, id, rate * (resource.kind === 'mass' ? 1000 : 1));
       if (!growthFlows.includes(id)) growthFlows.push(id);
     }
@@ -336,7 +434,7 @@ for (const plant of plants) {
     ] });
   }
   if (hasCrop && !plant.isAquatic) {
-    const effects = [...plantBuffs.pollination];
+    const effects = plantBuffs.pollination.filter((effect) => plant.id !== 'ButterflyPlant' || effect.Id !== 'ButterflyPollinated');
     if (plant.requiresPollination) effects.sort((a, b) => Number(b.Id === 'ButterflyPollinated') - Number(a.Id === 'ButterflyPollinated'));
     const options = effects.map((effect) => ({ key: effect.Id, label: `${cleanName(effect.Name).replace(/^授粉[：:]/, '')}(+${maturityBonus(effect) * 100}%)`, deltaFlows: {}, growthBonus: maturityBonus(effect) }));
     if (!plant.requiresPollination) options.unshift({ key: 'none', label: '无', deltaFlows: {} });

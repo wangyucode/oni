@@ -240,6 +240,17 @@
   --nutui-inputnumber-input-width: 60PX;
 }
 
+.lp-editor-content {
+  max-height: 50vh;
+  min-height: 0;
+}
+
+.lp-editor-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8PX;
+}
+
 .lp-search {
   display: flex;
   align-items: center;

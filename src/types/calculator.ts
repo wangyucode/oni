@@ -1,6 +1,7 @@
 // V4 LP Calculator type definitions
 
 export type ResourceKind = 'mass' | 'kcal' | 'power' | 'heat' | 'count';
+export const LP_STORAGE_VERSION = 1;
 
 export interface CalcIcon {
   file: string;
@@ -41,7 +42,7 @@ export interface CalcNodeVariantOption {
 
 export interface CalcNodeDef {
   id: string;
-  category: 'duplicant' | 'building' | 'recipe' | 'plant' | 'critter' | 'geyser' | 'bridge';
+  category: 'duplicant' | 'building' | 'recipe' | 'plant' | 'critter' | 'geyser' | 'phase';
   subCategory: string;
   name: string;
   dlc: string[];

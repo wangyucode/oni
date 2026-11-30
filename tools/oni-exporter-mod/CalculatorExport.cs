@@ -19,6 +19,7 @@ internal sealed partial class WikiExport
         public object difficulty;
         public object plantBuffs;
         public object critterMechanics;
+        public object[] compostables;
     }
 
     private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
@@ -48,7 +49,14 @@ internal sealed partial class WikiExport
             duplicant = Item("duplicant", Duplicant),
             difficulty = Item("difficulty", Difficulty),
             plantBuffs = Item("plantBuffs", PlantBuffs),
-            critterMechanics = Item("critterMechanics", CritterMechanics)
+            critterMechanics = Item("critterMechanics", CritterMechanics),
+            compostables = Records("compostable", Assets.GetPrefabsWithTag(new Tag("Compostable")), prefab => prefab.name, prefab => new
+            {
+                id = prefab.PrefabID().Name, item = Material(prefab.PrefabID(), name: prefab.GetProperName()),
+                mass = (prefab.PrefabID().Name.StartsWith("Compost")
+                    ? Assets.TryGetPrefab(prefab.PrefabID().Name.Substring("Compost".Length)) : prefab)
+                    ?.GetComponent<PrimaryElement>()?.Mass ?? 0f
+            })
         };
     }
 
@@ -82,23 +90,8 @@ internal sealed partial class WikiExport
                 flushToilet.diseaseId, flushToilet.diseasePerFlush, flushToilet.diseaseOnDupePerFlush,
                 flushToilet.requireOutput
             },
-            elementConverter = converter == null ? null : new
-            {
-                converter.inputIsCategory,
-                consumedElements = converter.consumedElements?.Select(element => new
-                {
-                    tag = element.Tag.Name, element.MassConsumptionRate, element.IsActive,
-                    item = Material(element.Tag)
-                }).ToArray(),
-                outputElements = converter.outputElements?.Select(element => new
-                {
-                    element.elementHash, element.massGenerationRate, element.IsActive, element.minOutputTemperature,
-                    element.useEntityTemperature, element.storeOutput, element.diseaseWeight,
-                    element.addedDiseaseIdx, element.addedDiseaseCount,
-                    outputOffset = new { element.outputElementOffset.x, element.outputElementOffset.y },
-                    item = Material(element.elementHash.CreateTag())
-                }).ToArray()
-            },
+            elementConverter = converter == null ? null : Converter(converter),
+            elementConverters = prefab.GetComponents<ElementConverter>().Select(Converter).ToArray(),
             energyGenerator = generator == null ? null : new
             {
                 meterTag = generator.formula.meterTag.Name,
@@ -120,6 +113,23 @@ internal sealed partial class WikiExport
             }
         };
     }
+
+    private object Converter(ElementConverter converter) => new
+    {
+        converter.inputIsCategory,
+        consumedElements = converter.consumedElements?.Select(element => new
+        {
+            tag = element.Tag.Name, element.MassConsumptionRate, element.IsActive, item = Material(element.Tag)
+        }).ToArray(),
+        outputElements = converter.outputElements?.Select(element => new
+        {
+            element.elementHash, element.massGenerationRate, element.IsActive, element.minOutputTemperature,
+            element.useEntityTemperature, element.storeOutput, element.diseaseWeight,
+            element.addedDiseaseIdx, element.addedDiseaseCount,
+            outputOffset = new { element.outputElementOffset.x, element.outputElementOffset.y },
+            item = Material(element.elementHash.CreateTag())
+        }).ToArray()
+    };
 
     private object Complex(ComplexRecipe recipe) => new
     {
