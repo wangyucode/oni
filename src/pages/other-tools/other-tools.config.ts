@@ -1,3 +1,3 @@
 export default definePageConfig({
-  navigationBarTitleText: '其它工具',
+  navigationBarTitleText: '其他工具',
 });

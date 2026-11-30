@@ -24,7 +24,8 @@
     "wiki:validate": "node scripts/wiki-pipeline/validate-v4.mjs",
     "wiki:diff": "node scripts/wiki-pipeline/diff-v4.mjs",
     "calc:build": "node scripts/calculator-pipeline/build-calc-v4.mjs",
-    "calc:test": "node scripts/calculator-pipeline/test-lp-solver.mjs"
+    "calc:test": "node scripts/calculator-pipeline/test-lp-solver.mjs",
+    "tools:build": "node scripts/calculator-pipeline/build-layering-v4.mjs && node scripts/calculator-pipeline/build-rocket-v4.mjs && node scripts/calculator-pipeline/build-geyser-v4.mjs && node scripts/calculator-pipeline/build-thermal-v4.mjs"
   },
   "browserslist": [
     "last 3 versions",

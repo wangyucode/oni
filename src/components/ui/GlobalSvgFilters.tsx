@@ -1,25 +1,7 @@
-import { useContext, useMemo } from 'react';
 import { View } from '@tarojs/components';
-import { DataContext } from '@/contexts/DataContext';
 
 export default function GlobalSvgFilters({ extraFilterIds }: { extraFilterIds?: string[] }) {
-    const { iconMap } = useContext(DataContext);
-
-    const filters = useMemo(() => {
-        const uniqueFilters = new Set<string>();
-        const extractFilter = (filterStr: string | undefined) => {
-            if (!filterStr) return;
-            const match = filterStr.match(/url\(['"]?#([^'"]+)['"]?\)/);
-            if (match && match[1]) uniqueFilters.add(match[1]);
-        };
-        // Collect from V3 iconMap
-        iconMap.forEach((val) => extractFilter(val.iconFilter));
-        // Collect from extra filter IDs (e.g. V4 wiki page data)
-        if (extraFilterIds) {
-            for (const id of extraFilterIds) uniqueFilters.add(id);
-        }
-        return Array.from(uniqueFilters);
-    }, [iconMap, extraFilterIds]);
+    const filters = Array.from(new Set(extraFilterIds ?? []));
 
     if (process.env.TARO_ENV !== 'h5') return null;
     if (filters.length === 0) return null;

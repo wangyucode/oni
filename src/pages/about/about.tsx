@@ -5,6 +5,7 @@ import { ArrowRight } from "@nutui/icons-react-taro";
 
 import icon from '@/icon.png'
 import { sharedMessage } from "@/types/data";
+import packageInfo from '../../../package.json'
 
 export default function About() {
 
@@ -26,8 +27,8 @@ export default function About() {
         <View className='page'>
             <View className='flex flex-col items-center bg-white border border-black gap-4 p-16 rounded-6'>
                 <Avatar src={icon} size='large' />
-                <Text className='text-md font-bold text-black'>ONI产物计算器{process.env.TARO_APP_VERSION}</Text>
-                <Text className='text-sm text-gray-500'>本小程序提供《缺氧》产物平衡计算功能，仅作交流学习使用。所使用的物品名称，图标等版权归科雷娱乐所有。</Text>
+                <Text className='text-md font-bold text-black'>ONI产物计算器 {packageInfo.version}</Text>
+                <Text className='text-sm text-gray-500'>本小程序为《缺氧》玩家提供百科查询、产线平衡计算与实用工具，仅作交流学习使用。所使用的物品名称、图标等版权归科雷娱乐所有。</Text>
             </View>
             <Cell.Group>
                 <Cell title='更新日志' extra={<ArrowRight size={16} />} onClick={handleLogClick} align='center' clickable />

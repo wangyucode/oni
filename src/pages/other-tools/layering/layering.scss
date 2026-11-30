@@ -1,0 +1,19 @@
+.page.layering-page { padding: 8PX; gap: 8PX; }
+.layering-card { padding: 12PX; border: 1PX solid #000; border-radius: 6PX; background: #fff; flex-shrink: 0; }
+.layering-controls { display: flex; flex-direction: column; gap: 8PX; }
+.layering-tabs { display: flex; gap: 8PX; }
+.layering-tabs > view { flex: 1; padding: 8PX 0; border-radius: 6PX; background: #f0e6ee; text-align: center; font-size: 13PX; }
+.layering-tabs > .active { background: #7F3D5E; color: #fff; font-weight: bold; }
+.layering-filters { display: flex; flex-wrap: wrap; gap: 6PX; font-size: 12PX; }
+.layering-filters > view { padding: 6PX 8PX; border: 1PX solid #c6b3bf; border-radius: 4PX; background: #fff; }
+.layering-filters > .active { color: #fff; background: #7F3D5E; border-color: #7F3D5E; }
+.layering-description { color: #555; font-size: 12PX; line-height: 1.5; }
+.layering-search { padding: 8PX; border: 1PX solid #c6b3bf; border-radius: 4PX; background: #fff; font-size: 14PX; }
+.layering-list { overflow: hidden; border: 1PX solid #c6b3bf; border-radius: 6PX; flex-shrink: 0; }
+.layering-row { display: flex; }
+.layering-item { display: flex; align-items: center; justify-content: space-between; gap: 8PX; min-height: 48PX; padding: 8PX; box-sizing: border-box; flex: 1; min-width: 0; }
+.layering-item-shared { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2PX; }
+.layering-item-shared .layering-values { align-items: flex-start; text-align: left; }
+.layering-name { font-size: 14PX; font-weight: 600; }
+.layering-values { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-size: 12PX; line-height: 1.5; }
+.layering-message { padding: 24PX 0; text-align: center; color: #666; }

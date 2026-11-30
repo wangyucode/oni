@@ -1,0 +1,19 @@
+.page.geyser-page { padding: 8PX; gap: 8PX; color: #2b1f27; font-size: 14PX; }
+.geyser-tabs { display: flex; gap: 8px; margin: 12px 0; }
+.geyser-tabs > view { flex: 1; text-align: center; padding: 8px 0; border-radius: 8px; background: #fff; font-size: 13px; }
+.geyser-tabs > .active { background: #7F3D5E; color: #fff; font-weight: bold; }
+.geyser-heading { font-weight: 700; font-size: 16px; margin: 10px 0; }
+.geyser-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.geyser-choice { display: flex; align-items: center; gap: 6px; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: #fff; }
+.geyser-choice.active { border-color: #7F3D5E; background: #f4f1f7; }
+.geyser-choice-info { flex: 1; min-width: 0; font-size: 13px; }
+.geyser-icon { width: 30px; height: 30px; flex-shrink: 0; }
+.geyser-element { width: 20px; height: 20px; flex-shrink: 0; }
+.geyser-muted { color: #706a75; font-size: 12px; line-height: 1.5; }
+.geyser-card { padding: 12PX; border: 1PX solid #000; border-radius: 6PX; background: #fff; line-height: 1.7; flex-shrink: 0; }
+.geyser-toggle { display: flex; justify-content: space-between; align-items: center; gap: 8PX; margin: 0; }
+.geyser-toggle > view:last-child { color: #7F3D5E; font-size: 12PX; font-weight: normal; }
+.geyser-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 14px; }
+.geyser-field input { width: 110px; padding: 6px 8px; border: 1px solid #ddd5e3; border-radius: 6px; background: #f4f5f8; text-align: right; box-sizing: border-box; }
+.geyser-subheading { font-weight: 700; margin-top: 12px; color: #7F3D5E; }
+.geyser-message { text-align: center; padding: 28px 0; color: #706a75; }

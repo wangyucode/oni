@@ -1,12 +1,14 @@
 import { View, Text, AdCustom } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import FilteredImage from '@/components/ui/FilteredImage';
+import { ORIGIN_BASE } from '@/types/data';
 import './other-tools.scss';
 
 const TOOLS = [
-  { name: '制氧需求计算', icon: 'https://wycode.cn/upload/oni/v3/images/icon_category_oxygen.png', url: '/pages/other-tools/oxygen/oxygen' },
-  { name: '食物需求计算', icon: 'https://wycode.cn/upload/oni/v3/images/icon_category_food.png', url: '/pages/other-tools/food/food' },
-  { name: '火箭需求计算', icon: 'https://wycode.cn/upload/oni/v3/images/icon_category_rocketry.png', url: '/pages/other-tools/rocket/rocket' },
+  { name: '流体分层速查', icon: `${ORIGIN_BASE}/upload/oni/v4/images/ui_elements-liquids.webp`, url: '/pages/other-tools/layering/layering' },
+  { name: '间歇泉计算', icon: `${ORIGIN_BASE}/upload/oni/v4/images/geyser_gas_steam_0_ui_False.webp`, url: '/pages/other-tools/geyser/geyser' },
+  { name: '热量计算', icon: `${ORIGIN_BASE}/upload/oni/v4/images/liquidconditioner_0_ui_False.webp`, url: '/pages/other-tools/thermal/thermal' },
+  { name: '火箭需求计算', icon: `${ORIGIN_BASE}/upload/oni/v4/images/rocket_cluster_steam_engine_0_ui_False.webp`, url: '/pages/other-tools/rocket/rocket' },
 ];
 
 export default function OtherTools() {

@@ -20,6 +20,7 @@ internal sealed partial class WikiExport
         public object plantBuffs;
         public object critterMechanics;
         public object[] compostables;
+        public object rockets;
     }
 
     private object[] Records<T>(string group, IEnumerable<T> items, Func<T, string> id, Func<T, object> export) =>
@@ -50,6 +51,7 @@ internal sealed partial class WikiExport
             difficulty = Item("difficulty", Difficulty),
             plantBuffs = Item("plantBuffs", PlantBuffs),
             critterMechanics = Item("critterMechanics", CritterMechanics),
+            rockets = Item("rockets", Rockets),
             compostables = Records("compostable", Assets.GetPrefabsWithTag(new Tag("Compostable")), prefab => prefab.name, prefab => new
             {
                 id = prefab.PrefabID().Name, item = Material(prefab.PrefabID(), name: prefab.GetProperName()),
@@ -57,6 +59,66 @@ internal sealed partial class WikiExport
                     ? Assets.TryGetPrefab(prefab.PrefabID().Name.Substring("Compost".Length)) : prefab)
                     ?.GetComponent<PrimaryElement>()?.Mass ?? 0f
             })
+        };
+    }
+
+    private object Rockets()
+    {
+        object Module(string id, IBuildingConfig config)
+        {
+            var def = Assets.GetBuildingDef(id) ?? config.CreateBuildingDef();
+            var prefab = def.BuildingComplete;
+            var engine = prefab?.GetComponent<RocketEngine>();
+            var tank = prefab?.GetComponent<FuelTank>();
+            var oxidizerTank = prefab?.GetComponent<OxidizerTank>();
+            var booster = prefab?.GetComponent<SolidBooster>();
+            var isSteam = id == SteamEngineConfig.ID;
+            var isKerosene = id == KeroseneEngineConfig.ID;
+            var isHydrogen = id == HydrogenEngineConfig.ID;
+            var isBooster = id == SolidBoosterConfig.ID;
+            float? efficiency = engine?.efficiency ?? (isSteam ? TUNING.ROCKETRY.ENGINE_EFFICIENCY.WEAK
+                : isKerosene ? TUNING.ROCKETRY.ENGINE_EFFICIENCY.MEDIUM
+                : isHydrogen ? TUNING.ROCKETRY.ENGINE_EFFICIENCY.STRONG
+                : isBooster ? TUNING.ROCKETRY.ENGINE_EFFICIENCY.BOOSTER : (float?)null);
+            var fuel = isSteam ? SimHashes.Steam : isKerosene ? SimHashes.Petroleum
+                : isHydrogen ? SimHashes.LiquidHydrogen : SimHashes.Iron;
+            float? capacity = tank != null ? tank.physicalFuelCapacity : oxidizerTank?.maxFillMass;
+            if (capacity == null)
+            {
+                if (isSteam || id == LiquidFuelTankConfig.ID) capacity = LiquidFuelTankConfig.FuelCapacity;
+                else if (id == OxidizerTankConfig.ID) capacity = OxidizerTankConfig.FuelCapacity;
+                else if (id == OxidizerTankLiquidConfig.ID) capacity = OxidizerTankLiquidConfig.FuelCapacity;
+            }
+            object icon = null;
+            try { icon = Icon(Def.GetUISprite(id)); }
+            catch (Exception) { /* The base-game prefab may be unavailable in a DLC save. */ }
+            return new
+            {
+                prefabId = id, name = def.Name, icon,
+                mass = def.Mass.Sum(), efficiency,
+                fuelTag = engine != null ? engine.fuelTag.Name : efficiency.HasValue ? fuel.CreateTag().Name : null,
+                requireOxidizer = engine != null ? (bool?)engine.requireOxidizer
+                    : isSteam ? false : isKerosene || isHydrogen || isBooster ? true : (bool?)null,
+                exhaustElement = engine != null ? engine.exhaustElement.ToString()
+                    : isSteam || isHydrogen ? SimHashes.Steam.ToString()
+                    : isKerosene || isBooster ? SimHashes.CarbonDioxide.ToString() : null,
+                capacity,
+                boosterCapacity = booster != null ? (float?)booster.fuelStorage.capacityKg
+                    : isBooster ? SolidBoosterConfig.capacity * 2f : (float?)null,
+                fuelMassPerBooster = isBooster ? (float?)SolidBoosterConfig.capacity : null,
+                oxidizerTag = isBooster ? GameTags.OxyRock.Name : null
+            };
+        }
+
+        return new
+        {
+            engines = new[] { Module(SteamEngineConfig.ID, new SteamEngineConfig()), Module(KeroseneEngineConfig.ID, new KeroseneEngineConfig()), Module(HydrogenEngineConfig.ID, new HydrogenEngineConfig()) },
+            tanks = new[] { Module(LiquidFuelTankConfig.ID, new LiquidFuelTankConfig()), Module(OxidizerTankConfig.ID, new OxidizerTankConfig()), Module(OxidizerTankLiquidConfig.ID, new OxidizerTankLiquidConfig()) },
+            booster = Module(SolidBoosterConfig.ID, new SolidBoosterConfig()),
+            modules = new[] { Module(CommandModuleConfig.ID, new CommandModuleConfig()), Module(ResearchModuleConfig.ID, new ResearchModuleConfig()), Module(SolidCargoBayConfig.ID, new SolidCargoBayConfig()),
+                Module(LiquidCargoBayConfig.ID, new LiquidCargoBayConfig()), Module(GasCargoBayConfig.ID, new GasCargoBayConfig()), Module(SpecialCargoBayConfig.ID, new SpecialCargoBayConfig()), Module(TouristModuleConfig.ID, new TouristModuleConfig()) },
+            oxidizers = RocketStats.oxidizerEfficiencies.Select(entry => new { tag = entry.Key.Name, name = entry.Key.ProperName(), efficiency = entry.Value }).ToArray(),
+            constants = new { massPenaltyDivisor = TUNING.ROCKETRY.MASS_PENALTY_DIVISOR, massPenaltyExponent = TUNING.ROCKETRY.MASS_PENALTY_EXPONENT }
         };
     }
 

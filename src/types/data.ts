@@ -1,90 +1,3 @@
-export interface Menu {
-  title: string;
-  items: Link[];
-}
-
-export interface MenuLink {
-  name: string;
-  icon?: string;
-  menu: Menu;
-}
-
-export interface DetailLink {
-  name: string;
-  icon?: string;
-  detail: LinkDetail;
-}
-
-export type Link = MenuLink & DetailLink;
-
-export type Images = Record<
-  string,
-  {
-    file: string;
-    filter?: string;
-  }
->;
-
-export type PhaseSets = {
-  solid: Set<string>;
-  liquid: Set<string>;
-  gas: Set<string>;
-};
-
-export type LinkDetail =
-  | DupeDetail
-  | BuildingDetail
-  | CreatureDetail
-  | PlantDetail
-  | TransDetail
-  | GeyserDetail;
-
-export interface DupeDetail {
-  resources: ResourceMap;
-  calorie?: string;
-  power?: string;
-  modes: Mode[];
-}
-
-export interface BuildingDetail {
-  resources?: ResourceMap;
-  power?: string;
-  heat?: string;
-  modes?: Mode[];
-}
-
-export interface CreatureDetail {
-  life: string;
-  drop?: ResourceMap;
-  spawn?: number;
-  modes: Mode[];
-}
-
-export interface PlantDetail {
-  resources: ResourceMap;
-  life?: string;
-  modes?: Mode[];
-}
-
-export interface TransDetail {
-  modes: Mode[];
-}
-
-export interface GeyserDetail {
-  min: ResourceMap;
-  max: ResourceMap;
-}
-
-export interface Mode {
-  name: string;
-  options: Option[];
-}
-
-export interface Option {
-  name: string;
-  resources: ResourceMap;
-}
-
 export interface Page {
     title: string; // 页面标题
     link: string; // 相对路径
@@ -222,8 +135,6 @@ export type LargeLinkWidget = {
         text: string; // span.bodywhite
     };
 }
-
-export type ResourceMap = Record<string, string>;
 
 export const ORIGIN_BASE = "https://wycode.cn";
 

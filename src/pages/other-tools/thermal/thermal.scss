@@ -1,0 +1,26 @@
+.page.thermal-page { padding: 8PX; gap: 8PX; color: #2b1f27; font-size: 14PX; }
+.thermal-title { font-size: 22px; font-weight: bold; margin: 0; }
+.thermal-tabs { display: flex; gap: 6px; margin: 0; }
+.thermal-tabs > view { flex: 1; padding: 8PX 4PX; border-radius: 8px; background: #fff; text-align: center; font-size: 13px; }
+.thermal-tabs > .active, .thermal-chips > .active { background: #7F3D5E; color: #fff; }
+.thermal-card { padding: 12PX; border: 1PX solid #000; border-radius: 6PX; background: #fff; flex-shrink: 0; }
+.thermal-label { font-weight: bold; margin-bottom: 8px; }
+.thermal-selected, .thermal-option { display: flex; align-items: center; gap: 8px; }
+.thermal-selected { padding: 8px; background: #f4f1f7; border-radius: 6px; }
+.thermal-icon { width: 20PX; height: 20PX; flex-shrink: 0; }
+.thermal-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.thermal-chips > view { padding: 6px 9px; border-radius: 6px; background: #f0edf4; font-size: 13px; }
+.thermal-chips > .active { background: #7F3D5E; }
+.thermal-options { padding: 8px; margin: 8px 0; border: 1px solid #ddd5e3; border-radius: 6px; }
+.thermal-search, .thermal-field input { padding: 8px; background: #f4f5f8; border-radius: 5px; box-sizing: border-box; }
+.thermal-option-list { max-height: 240px; overflow-y: auto; }
+.thermal-option { padding: 6px; border-bottom: 1px solid #eee; }
+.thermal-muted, .thermal-note { color: #706a75; font-size: 13px; }
+.thermal-note { margin: 10px 0; line-height: 1.5; }
+.thermal-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }
+.thermal-field input { width: 110px; text-align: right; }
+.thermal-results { margin-top: 16px; padding-top: 8px; border-top: 1px solid #eee; }
+.thermal-result { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 14px; }
+.thermal-result > view:last-child { color: #7F3D5E; font-weight: bold; text-align: right; }
+.thermal-warning { margin-top: 12px; padding: 10px; border-radius: 6px; background: #fff1db; color: #8d4b00; font-size: 13px; line-height: 1.5; }
+.thermal-message { padding: 32px 0; text-align: center; color: #666; }

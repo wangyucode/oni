@@ -1,7 +1,6 @@
 import { createContext, useContext, useState, ReactNode } from "react";
 
 export type TimeUnit = '秒' | '周期';
-export type HungerLevel = '无胃者/模拟件' | '节食/节能' | '默认' | '无底胃/耗电' | '饥肠辘辘/吸电鬼';
 
 export const CYCLE_SECONDS = 600;
 
@@ -22,28 +21,23 @@ interface UnitContextType {
   timeUnit: TimeUnit;
   setTimeUnit: (unit: TimeUnit) => void;
   toggleTimeUnit: () => void;
-  hungerLevel: HungerLevel;
-  setHungerLevel: (level: HungerLevel) => void;
 }
 
 export const UnitContext = createContext<UnitContextType>({
   timeUnit: '周期',
   setTimeUnit: () => {},
   toggleTimeUnit: () => {},
-  hungerLevel: '默认',
-  setHungerLevel: () => {},
 });
 
 export function UnitProvider({ children }: { children: ReactNode }) {
   const [timeUnit, setTimeUnit] = useState<TimeUnit>('周期');
-  const [hungerLevel, setHungerLevel] = useState<HungerLevel>('默认');
 
   const toggleTimeUnit = () => {
     setTimeUnit(prev => prev === '秒' ? '周期' : '秒');
   };
 
   return (
-    <UnitContext.Provider value={{ timeUnit, setTimeUnit, toggleTimeUnit, hungerLevel, setHungerLevel }}>
+    <UnitContext.Provider value={{ timeUnit, setTimeUnit, toggleTimeUnit }}>
       {children}
     </UnitContext.Provider>
   );
