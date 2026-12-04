@@ -2,7 +2,7 @@
   "name": "oni",
   "version": "4.0.0",
   "private": true,
-  "description": "Caclulator of Oxygen Not Include",
+  "description": "Calculator for Oxygen Not Included",
   "templateInfo": {
     "name": "react-NutUI",
     "typescript": true,
@@ -15,7 +15,6 @@
     "dev:weapp": "taro build --type weapp --watch",
     "dev:h5": "taro build --type h5 --watch --no-check",
     "lint": "eslint src --ext .ts,.tsx",
-    "wiki:sync-v3": "bash scripts/wiki-pipeline/sync-v3-cache.sh",
     "wiki:images": "node scripts/wiki-pipeline/optimize-images.mjs",
     "wiki:deploy:dry": "bash scripts/wiki-pipeline/deploy-v4.sh",
     "wiki:extract": "node scripts/wiki-pipeline/extract-game.mjs",

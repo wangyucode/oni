@@ -21,10 +21,27 @@ if [[ ! -f "$dist/wiki/manifest.json" || ! -d "$dist/images" ]]; then
   exit 1
 fi
 node "$root/scripts/wiki-pipeline/validate-v4.mjs" --require-images
+
+calculator_files=(
+  calculator/nodes.json
+  calculator/geyser.json
+  calculator/layering.json
+  calculator/rocket.json
+  calculator/thermal.json
+)
+(cd "$dist" && node -e '
+  const { readFileSync } = require("node:fs");
+  for (const file of process.argv.slice(1)) {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    if (data?.schemaVersion !== 4 || !data.buildVersion) {
+      throw new Error("Invalid V4 calculator data: " + file);
+    }
+  }
+' "${calculator_files[@]}")
+
 if [[ $options == -avz ]]; then
-  ssh "$host" mkdir -p "$target/wiki" "$target/images"
+  ssh "$host" mkdir -p "$target"
 fi
 
-# The relative paths scope --delete to the two generated trees, even if
-# the remote V4 parent does not exist yet during a first dry run.
-(cd "$dist" && rsync "$options" --delete --relative wiki/ images/ "$host:$target/")
+# Keep files still referenced by clients with a cached V4 index.
+(cd "$dist" && rsync "$options" --relative images/ wiki/ "${calculator_files[@]}" "$host:$target/")

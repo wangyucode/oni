@@ -6,7 +6,7 @@ retain their existing paths. The TypeScript contract is in [src/types/wiki.ts](.
 
 | File | Contents |
 | --- | --- |
-| `manifest.json` | `schemaVersion: 4`, `buildVersion` (UTC build timestamp), `gamePath` (source data directory), `gameBuild` (Steam build ID, or `null`), `generatedAt` (ISO timestamp), `counts` (`pages`, `searchItems`, `elements`), `imageBaseUrl`, `defaultImageExt`, `tintedPngImages` (PNG basenames), and `categories` (array of `{ id, count }`). |
+| `manifest.json` | `schemaVersion: 4`, `buildVersion` (UTC build timestamp), `gamePath` (export manifest filename), `gameBuild` (Steam build ID, or `null`), `generatedAt` (ISO timestamp), `counts` (`pages`, `searchItems`, `elements`), `imageBaseUrl`, `defaultImageExt`, `tintedPngImages` (PNG basenames), and `categories` (array of `{ id, count }`). |
 | `search-index.json` | Compact array of `{ slug, link, title, category, icon, style, keywords }`. There is one row per page. The Mini Program can filter titles and keyword arrays locally. Icon and style are empty strings when unavailable. |
 | `pages/<slug>.json` | One `WikiPageV4` with `title`, `link`, optional `parent`, and `sections`. Each section has an optional `id`, a `grid`, `row`, or `col` layout, and a `widgets` array. |
 
@@ -38,10 +38,6 @@ All wiki data is sourced from the local C# Mod export in
   restrictions, inline markup), and element records.
 - `images/*.png` — all UI sprites extracted from the game.
 
-There is **no dependency** on `.cache/oni-v3/` or the remote V3 rsync
-sources. The `sync-v3-cache.sh` script is retained for reference but is
-not used by the V4 pipeline.
-
 ## Pipeline
 
 Run the pipeline with Node 24 and the existing pnpm dependencies.
@@ -50,4 +46,4 @@ Run the pipeline with Node 24 and the existing pnpm dependencies.
 2. **optimize-images** · `pnpm wiki:images` uses uv and Pillow to generate `dist-v4/images/` from `.cache/oni-v4-export/images/` and `.cache/oni-v4-work/image-report.json`. Tinted PNGs fit within 256 × 256. Other PNG and JPEG files are encoded as WebP and fit within 512 × 512.
 3. **validate-v4** · `pnpm wiki:validate` checks the schema, index and manifest counts, internal links, image paths and tint exceptions. Schema and consistency errors exit nonzero. Unresolved page references and missing image files are warnings. When `dist-v4/images/` exists, validation reports the exact count of missing referenced image files.
 4. **diff-v4** · `pnpm wiki:diff [previous-wiki-dir] [current-wiki-dir]` reports added, removed and modified pages and element property changes. The defaults are `.cache/oni-v4-work/previous/wiki/` and `dist-v4/wiki/`.
-5. **deploy-v4** · `pnpm wiki:deploy:dry` requires all referenced images to be present and previews the rsync changes. To publish both generated trees under `/upload/oni/v4/`, run `bash scripts/wiki-pipeline/deploy-v4.sh --apply`.
+5. **deploy-v4** · Run `pnpm calc:build` and `pnpm tools:build` to generate the five calculator JSON files. `pnpm wiki:deploy:dry` validates the release files and previews the rsync changes. Publish the wiki, images and calculator data under `/upload/oni/v4/` with `bash scripts/wiki-pipeline/deploy-v4.sh --apply`.

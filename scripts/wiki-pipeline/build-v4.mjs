@@ -676,7 +676,7 @@ const generatedAt = new Date().toISOString();
 const manifest = {
   schemaVersion: 4,
   buildVersion: generatedAt,
-  gamePath: v4ExportManifestPath,
+  gamePath: basename(v4ExportManifestPath),
   gameBuild: exportManifest.gameBuild,
   generatedAt,
   counts: { pages: pages.size, searchItems: search.length, elements: elementIds.size },
