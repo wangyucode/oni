@@ -59,7 +59,7 @@ export default function NodePickerPopup({ nodes, categoryIcons, onClose, onAdd }
 
   return (
     <Popup visible position='bottom' round closeable onClose={onClose}>
-      <View className='lp-picker'>
+      <View className={process.env.TARO_ENV === 'h5' ? 'lp-picker lp-popup-h5' : 'lp-picker'}>
         <Text className='lp-heading'>添加转换节点</Text>
         <Input className='lp-search' value={keyword} placeholder='搜索转换节点' confirmType='search'
           onInput={({ detail }) => setKeyword(detail.value)}

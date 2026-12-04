@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, View } from '@tarojs/components';
+import { AdCustom, Input, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import BackButton from '@/components/ui/BackButton';
 import FilteredImage from '@/components/ui/FilteredImage';
@@ -101,6 +101,7 @@ export default function Thermal() {
         <ElementPicker title='物质 B' elements={data.elements} selected={b} onSelect={setBId} /><Field label='B 质量（kg）' value={massB} onChange={setMassB} /><Field label='B 温度（°C）' value={tempB} onChange={setTempB} />
         {mixValid && Number.isFinite(equilibrium) ? <View className='thermal-results'><Result label='热平衡终温' value={`${format(equilibrium)}°C`} /><Result label='交换热量' value={heat(Math.abs(ma * a.shc * (equilibrium - ta)))} /><View className='thermal-note'>假设无热损失，物质比热容保持不变。</View>{(crosses(a, ta, equilibrium) || crosses(b, tb, equilibrium)) && <View className='thermal-warning'>温度触及或超出物质当前物态的相变点，结果未计相变及相变后比热变化。</View>}</View> : <View className='thermal-warning'>请输入正质量、有效温度和有热容的物质。</View>}
       </View>}
+      {process.env.TARO_ENV === 'weapp' && <AdCustom unitId='adunit-3ea00a0b550cb48c' adIntervals={30} />}
     </>}
   </View>;
 }

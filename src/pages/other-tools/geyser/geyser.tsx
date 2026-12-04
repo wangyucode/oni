@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, View } from '@tarojs/components';
+import { AdCustom, Input, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import BackButton from '@/components/ui/BackButton';
 import FilteredImage from '@/components/ui/FilteredImage';
@@ -105,6 +105,7 @@ export default function GeyserCalculator() {
           {geyser.temperatureC > values.target && <><View className='geyser-subheading'>散热估算</View><View>{format(heat)} kDTU/s · {turbine?.name} {count} 台，平均负载率 {format(count ? heat / (count * turbineCapacity) * 100 : 0)}%</View><View className='geyser-muted'>按 200°C 蒸汽、全进气口满载估算（单台 {format(turbineCapacity)} kDTU/s），不计相变热、设备漏热及涡轮自身热量；需要足够温差将热量传给蒸汽。</View></>}
         </View>}
       </>}
+      {process.env.TARO_ENV === 'weapp' && <AdCustom unitId='adunit-3ea00a0b550cb48c' adIntervals={30} />}
     </>}
   </View>;
 }

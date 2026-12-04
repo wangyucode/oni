@@ -159,6 +159,8 @@ export default function Index() {
         </View>
       </View>
 
+      {process.env.TARO_ENV === 'weapp' && <AdCustom unitId='adunit-1f8971b0756777eb' adIntervals={30} />}
+
       <View className='lp-panel lp-balance'>
         <View className='lp-section-header'>
           <View className='lp-balance-heading'>
@@ -244,7 +246,6 @@ export default function Index() {
           onClose={() => setEditingId(undefined)}
         />
       )}
-      {process.env.TARO_ENV === 'weapp' && <AdCustom unitId='adunit-1f8971b0756777eb' adIntervals={30} />}
     </View>
   );
 }

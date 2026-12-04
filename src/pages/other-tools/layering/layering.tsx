@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Input, Text, View } from '@tarojs/components';
+import { AdCustom, Input, Text, View } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import BackButton from '@/components/ui/BackButton';
 import { ORIGIN_BASE } from '@/types/data';
@@ -99,6 +99,7 @@ export default function Layering() {
       </View>
       <Input className='layering-search' placeholder='搜索元素名称或 ID' value={query} onInput={(event) => setQuery(event.detail.value)} />
       </View>
+      {process.env.TARO_ENV === 'weapp' && <AdCustom unitId='adunit-3ea00a0b550cb48c' adIntervals={30} />}
       <View className='layering-card'>
       {loading ? <View className='layering-message'>加载中…</View> : error ? (
         <View className='layering-message' onClick={load}>加载失败，点击重试</View>

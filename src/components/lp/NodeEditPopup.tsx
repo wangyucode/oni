@@ -22,7 +22,7 @@ export default function NodeEditPopup({ definition, node, onChange, onRemove, on
   }[definition.category] ?? '台';
   return (
     <Popup visible position='bottom' round closeable onClose={onClose}>
-      <View className='lp-editor'>
+      <View className={process.env.TARO_ENV === 'h5' ? 'lp-editor lp-popup-h5' : 'lp-editor'}>
         <View className='lp-row'>
           <CalculatorIcon icon={definition.icon} />
           <Text className='lp-heading'>{definition.name}</Text>

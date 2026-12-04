@@ -232,8 +232,11 @@
 .lp-picker,
 .lp-editor {
   padding: 14PX;
-  padding-bottom: calc(64PX + env(safe-area-inset-bottom));
   background: #fff;
+}
+
+.lp-popup-h5 {
+  padding-bottom: calc(64PX + env(safe-area-inset-bottom));
 }
 
 .lp-editor {
@@ -273,6 +276,10 @@
 
 .lp-picker-list {
   margin-top: 8PX;
+  max-height: 48vh;
+}
+
+.lp-popup-h5 .lp-picker-list {
   height: 48vh;
 }
 
